@@ -1,6 +1,11 @@
 // A separate, versioned introduction. Never label its observations as full-game evidence.
 export const RECORD_VERSION = 1;
 export const OPENING = { cash: 15000, stock: 0, debt: 0, receivable: 0, withdrawn: 0, trained: false };
+const BEAT_TRANSITIONS = {
+  choice: { choose: 'result', finish: 'complete' },
+  result: { advance: 'choice' },
+  complete: {},
+};
 export function startRun(game) {
   return { schemaVersion: RECORD_VERSION, gameId: game.id, contentVersion: game.version,
     id: crypto.randomUUID(), startedAt: new Date().toISOString(), scenario: structuredClone(game),
@@ -28,7 +33,8 @@ export function transaction(state, option) {
   return { state: next, receipts, payments };
 }
 export function choose(run, optionId) {
-  if (run.phase !== 'choice') throw new Error('Decision already recorded');
+  const phase = BEAT_TRANSITIONS[run.phase]?.choose;
+  if (!phase) throw new Error('Decision already recorded');
   const beat = currentBeat(run);
   const option = beat.options?.find(o => o.id === optionId);
   if (!option) throw new Error('Unknown choice');
@@ -36,17 +42,19 @@ export function choose(run, optionId) {
   const observation = { kind: 'decision', beatId: beat.id, optionId, at: new Date().toISOString(),
     before: { ...run.state }, after: result.state, receipts: result.receipts, payments: result.payments,
     outcome: option.outcome };
-  return { ...run, phase: 'result', state: result.state,
+  return { ...run, phase, state: result.state,
     trajectory: beat.id === 'path' ? optionId : run.trajectory,
     observations: [...run.observations, observation] };
 }
 export function advance(run) {
-  if (run.phase !== 'result') throw new Error('No result to advance');
-  return { ...run, step: run.step + 1, phase: 'choice' };
+  const phase = BEAT_TRANSITIONS[run.phase]?.advance;
+  if (!phase) throw new Error('No result to advance');
+  return { ...run, step: run.step + 1, phase };
 }
 export function finish(run) {
-  if (run.phase !== 'choice' || currentBeat(run)?.kind !== 'note') throw new Error('Incomplete attempt');
-  return { ...run, phase: 'complete', completedAt: new Date().toISOString(),
+  const phase = BEAT_TRANSITIONS[run.phase]?.finish;
+  if (!phase || currentBeat(run)?.kind !== 'note') throw new Error('Incomplete attempt');
+  return { ...run, phase, completedAt: new Date().toISOString(),
     observations: [...run.observations, { kind: 'optional-plan', beatId: currentBeat(run).id,
       text: run.note, at: new Date().toISOString(), verification: 'not-verified' }] };
 }
@@ -54,7 +62,7 @@ export function validRun(run) {
   try {
     if (run.schemaVersion !== RECORD_VERSION || run.gameId !== 'asha-intro' || run.contentVersion !== 3 ||
       typeof run.id !== 'string' || typeof run.note !== 'string' || run.note.length > 1000 ||
-      !['choice', 'result', 'complete'].includes(run.phase) || !Number.isInteger(run.step) ||
+      !Object.hasOwn(BEAT_TRANSITIONS, run.phase) || !Number.isInteger(run.step) ||
       run.step < 0 || run.step >= steps(run).length || !Array.isArray(run.observations)) return false;
     // Replay with the pinned content. Reject inconsistent saved balances or repeated decisions.
     let replay = { ...run, state: { ...OPENING }, step: 0, phase: 'choice', observations: [], trajectory: '' };

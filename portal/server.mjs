@@ -17,6 +17,27 @@ const idKey = value => typeof value === 'string' && /^[A-Za-z0-9_-]{24,100}$/.te
 const equal = (a, b) => typeof a === 'string' && typeof b === 'string' && timingSafeEqual(Buffer.from(hash(a)), Buffer.from(hash(b)));
 const tokenText = value => typeof value === 'string' ? value.replace(/[\s-]/g, '').toLowerCase() : '';
 
+// Claimed codes can be redeemed once. A retry of that redemption uses the same request.
+const claimPhase = (claim, now) => claim.redeem_hash ? 'redeemed' : claim.expires < now ? 'expired' : 'issued';
+const PREVIOUS_REPORT = { report2: null, report4: 'report2', report6: 'report4' };
+const INTEGRITY_TRANSITIONS = {
+  open: ['confirm', 'dismiss'],
+  confirm: ['dismiss', 'reverse'],
+  dismiss: ['confirm', 'dismiss'],
+  reverse: ['confirm', 'dismiss'],
+};
+const MAX_GRADE_ATTEMPTS = 3;
+// Eligibility is checked inside the transaction that applies each grading transition.
+const GRADE_QUEUE = {
+  claimable: `SELECT * FROM submissions WHERE status IN ('pending','grading') AND attempts<?
+    AND (lease_until IS NULL OR lease_until<?) AND (next_at IS NULL OR next_at<=?) ORDER BY created,rowid LIMIT 1`,
+  lease: "UPDATE submissions SET status='grading',lease=?,lease_until=?,attempts=attempts+1 WHERE id=?",
+  expire: "UPDATE submissions SET status='unavailable',lease=NULL,lease_until=NULL WHERE status='grading' AND attempts>=? AND lease_until<?",
+  current: "SELECT * FROM submissions WHERE id=? AND status='grading' AND lease=?",
+  finish: "UPDATE submissions SET status=?,lease=NULL,lease_until=NULL,next_at=? WHERE id=? AND status='grading' AND lease=?",
+  requeue: "UPDATE submissions SET status='pending',attempts=0,lease=NULL,lease_until=NULL,next_at=NULL WHERE id=? AND (lease_until IS NULL OR lease_until<=?)",
+};
+
 export function createPortal(options = {}) {
   const dbPath = options.dbPath || resolve('learner-data/portal.sqlite');
   if (dbPath !== ':memory:') mkdirSync(dirname(dbPath), { recursive: true, mode: 0o700 });
@@ -156,8 +177,9 @@ export function createPortal(options = {}) {
       const old = get('SELECT * FROM claims WHERE request_hash=?', requestHash);
       if (old) {
         if (old.records_hash !== recordsHash) fail('conflict');
-        if (old.expires < stamp() && !old.redeem_hash) fail('expired');
-        return { code: claimCode(old.id), expires: old.expires, redeemed: !!old.redeem_hash };
+        const phase = claimPhase(old, stamp());
+        if (phase === 'expired') fail('expired');
+        return { code: claimCode(old.id), expires: old.expires, redeemed: phase === 'redeemed' };
       }
       if (get('SELECT id FROM claims WHERE records_hash=?', recordsHash)) fail('alreadyClaimed');
       const id = randomUUID(), code = claimCode(id), expires = new Date(now().getTime() + 30 * 86400000).toISOString();
@@ -169,14 +191,15 @@ export function createPortal(options = {}) {
       const claim = get('SELECT * FROM claims WHERE code_hash=?', hash(tokenText(b.code)));
       if (!claim) fail('invalidCode');
       const redeemHash = hash(b.requestId);
-      if (claim.redeem_hash) {
+      const phase = claimPhase(claim, stamp());
+      if (phase === 'redeemed') {
         if (!equal(claim.redeem_hash, redeemHash)) fail('usedCode');
         const app = get('SELECT * FROM applications WHERE id=?', claim.id);
         // A recovered credential is never reissued through an old redemption request.
         if (!app || app.token_version !== 1) fail('usedCode');
         return { id: app.id, token: returnToken(app.id, 1) };
       }
-      if (claim.expires < stamp()) fail('expired');
+      if (phase === 'expired') fail('expired');
       const token = returnToken(claim.id, 1);
       run('UPDATE claims SET redeem_hash=? WHERE id=? AND redeem_hash IS NULL', redeemHash, claim.id);
       run('INSERT INTO applications(id,token_hash,created,config) VALUES(?,?,?,?)', claim.id, hash(token), stamp(), encode(config));
@@ -219,8 +242,7 @@ export function createPortal(options = {}) {
       const sub = get('SELECT * FROM submissions WHERE id=? AND app_id=?', b.submissionId || '', app.id);
       if (!sub) fail('notFound');
       if (path === 'admin/regrade') {
-        if (sub.lease_until && sub.lease_until > stamp()) fail('busy');
-        run("UPDATE submissions SET status='pending',attempts=0,lease=NULL,lease_until=NULL,next_at=NULL WHERE id=?", sub.id);
+        if (!run(GRADE_QUEUE.requeue, sub.id, stamp()).changes) fail('busy');
         return { saved: true };
       }
       if (path === 'admin/integrity') {
@@ -229,7 +251,7 @@ export function createPortal(options = {}) {
         const facts = factsFor(inputFor(sub));
         if (!Array.isArray(b.evidence) || !b.evidence.length || b.evidence.length > 5 || b.evidence.some(e => !isObject(e) || !Object.hasOwn(facts, e.path) || typeof e.quote !== 'string' || !e.quote.trim() || !facts[e.path].includes(e.quote))) fail('invalidEvidence');
         const latest = get('SELECT action FROM integrity WHERE submission_id=? AND criterion=? ORDER BY rowid DESC LIMIT 1', sub.id, b.criterion);
-        if ((b.action === 'reverse' && latest?.action !== 'confirm') || (b.action === 'confirm' && latest?.action === 'confirm')) fail('conflict');
+        if (!INTEGRITY_TRANSITIONS[latest?.action || 'open'].includes(b.action)) fail('conflict');
         run('INSERT INTO integrity VALUES(?,?,?,?,?,?,?)', randomUUID(), sub.id, b.criterion, b.action, b.reason, encode(b.evidence), stamp());
         return { saved: true };
       }
@@ -270,10 +292,10 @@ export function createPortal(options = {}) {
       if (get('SELECT count(*) AS count FROM submissions WHERE app_id=?', app.id).count >= 50) fail('rateLimited');
       const initial = get("SELECT * FROM submissions WHERE app_id=? AND kind='application'", app.id);
       if (b.kind !== 'application' && !initial) fail('finishApplication');
-      if (b.kind.startsWith('report')) {
+      if (Object.hasOwn(PREVIOUS_REPORT, b.kind)) {
         if (!app.grant) fail('notFunded');
-        const previous = Number(b.kind.slice(6)) - 2;
-        if (previous && !get('SELECT id FROM submissions WHERE app_id=? AND kind=?', app.id, `report${previous}`)) fail('finishReports');
+        const previous = PREVIOUS_REPORT[b.kind];
+        if (previous && !get('SELECT id FROM submissions WHERE app_id=? AND kind=?', app.id, previous)) fail('finishReports');
         const period = reportPeriods(json(app.grant).date).find(p => p.kind === b.kind);
         if (stamp().slice(0, 10) < period.due) fail('notDue');
       }
@@ -304,12 +326,13 @@ export function createPortal(options = {}) {
   let processing = null, timer;
   async function processNext() {
     if (processing || !ai.url || !ai.model) return false;
-    run("UPDATE submissions SET status='unavailable',lease=NULL,lease_until=NULL WHERE status='grading' AND attempts>=3 AND lease_until<?", stamp());
     const sub = transaction(() => {
-      const s = get("SELECT * FROM submissions WHERE status IN ('pending','grading') AND attempts<3 AND (lease_until IS NULL OR lease_until<?) AND (next_at IS NULL OR next_at<=?) ORDER BY created,rowid LIMIT 1", stamp(), stamp());
+      const at = stamp();
+      run(GRADE_QUEUE.expire, MAX_GRADE_ATTEMPTS, at);
+      const s = get(GRADE_QUEUE.claimable, MAX_GRADE_ATTEMPTS, at, at);
       if (!s) return null;
       s.lease = randomUUID();
-      run("UPDATE submissions SET status='grading',lease=?,lease_until=?,attempts=attempts+1 WHERE id=?", s.lease, new Date(now().getTime() + 90000).toISOString(), s.id);
+      run(GRADE_QUEUE.lease, s.lease, new Date(now().getTime() + 90000).toISOString(), s.id);
       return s;
     });
     if (!sub) return false;
@@ -322,11 +345,12 @@ export function createPortal(options = {}) {
         result = await gradeSubmission(input, ai);
       } catch { status = 'unavailable'; }
       transaction(() => {
-        const current = get('SELECT * FROM submissions WHERE id=? AND lease=?', sub.id, sub.lease);
+        const current = get(GRADE_QUEUE.current, sub.id, sub.lease);
         if (!current) return;
         run('INSERT INTO grades VALUES(?,?,?,?,?,?,?,?)', randomUUID(), sub.id, stamp(), RUBRIC, ai.model, hash(encode({ input, rubricVersion: RUBRIC_VERSION })), status, result ? encode(result) : null);
-        run('UPDATE submissions SET status=?,lease=NULL,lease_until=NULL,next_at=? WHERE id=? AND lease=?', status === 'completed' ? 'completed' : current.attempts >= 3 ? 'unavailable' : 'pending',
-          status === 'completed' ? null : new Date(now().getTime() + 30000 * current.attempts).toISOString(), sub.id, sub.lease);
+        const next = status === 'completed' ? 'completed' : current.attempts >= MAX_GRADE_ATTEMPTS ? 'unavailable' : 'pending';
+        const retryAt = status === 'completed' ? null : new Date(now().getTime() + 30000 * current.attempts).toISOString();
+        run(GRADE_QUEUE.finish, next, retryAt, sub.id, sub.lease);
       });
     })();
     try { await processing; } finally { processing = null; }

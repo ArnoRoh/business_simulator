@@ -1,5 +1,5 @@
 // Only public assets enter this cache. Never cache application data or API responses.
-const CACHE = 'business-portal-v1';
+const CACHE = 'business-portal-v2';
 const ASSETS = ['./', './index.html', './styles.css', './app.js', './model.js', './strings.json', '../js/i18n.js', '../js/storage.js'];
 const urls = ASSETS.map(path => new URL(path, self.registration.scope).href);
 self.addEventListener('install', event => event.waitUntil(caches.open(CACHE).then(c => c.addAll(urls))));

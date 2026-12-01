@@ -1,8 +1,8 @@
 import { loadStrings, setLanguage, getLanguage, localised, t } from '../js/i18n.js';
-import { VERSION, CRITERIA, MONEY, OPTIONAL_MONEY, HELP, blankAnswers, validateAnswers, validateDraft, financialChecks, cashTotal } from './model.js';
+import { VERSION, KINDS, CRITERIA, MONEY, OPTIONAL_MONEY, HELP, blankAnswers, validateAnswers, validateDraft, financialChecks, cashTotal } from './model.js';
 
 const view = document.querySelector('#view'), status = document.querySelector('#status');
-let state = {}, db, revision = 0, saving = Promise.resolve(), sending = false, adminKey = '';
+let state = {}, db, revision = 0, saving = Promise.resolve(true), transfer = 'idle', adminKey = '';
 const reviewMode = new URLSearchParams(location.search).has('review');
 const clone = x => JSON.parse(JSON.stringify(x));
 const el = (tag, text, className) => { const n = document.createElement(tag); if (text !== undefined) n.textContent = text; if (className) n.className = className; return n; };
@@ -11,6 +11,23 @@ const group = (...nodes) => { const n = el('div', undefined, 'actions'); n.appen
 const money = value => value === null || value === undefined ? t('unknown') : new Intl.NumberFormat(getLanguage() === 'sw' ? 'sw-TZ' : 'en', { style: 'currency', currency: state.config.currency, maximumFractionDigits: 2 }).format(value);
 const date = iso => new Intl.DateTimeFormat(getLanguage() === 'sw' ? 'sw-TZ' : 'en', { dateStyle: 'medium', timeZone: 'UTC' }).format(new Date(iso));
 const latest = kind => state.account?.submissions.filter(s => s.kind === kind).sort((a, b) => b.version - a.version)[0];
+// The saved request remains queued until its receipt has been applied locally.
+function queuedTransfer() {
+  if (!state.token && state.claim?.pending) return 'claim';
+  if (state.token && state.outbox && state.outbox.appId === state.id) return 'submission';
+  return 'idle';
+}
+
+async function sendTransfer(kind, send) {
+  if (transfer !== 'idle' || queuedTransfer() !== kind) return;
+  transfer = kind;
+  try {
+    if (!await saving && !await save(false)) return;
+    if (queuedTransfer() === kind) await send();
+  }
+  catch (e) { showError(e); }
+  finally { transfer = 'idle'; }
+}
 const setStatus = (message, error = false) => { status.textContent = message; status.classList.toggle('error', error); };
 const showError = error => setStatus(t(`error.${error.code || 'serverError'}`) === `error.${error.code || 'serverError'}` ? t('serviceUnavailable') : t(`error.${error.code || 'serverError'}`), true);
 const uid = () => crypto.randomUUID().replaceAll('-', '');
@@ -55,7 +72,7 @@ function save(show = true) {
     tx.onerror = tx.onabort = () => reject(Object.assign(new Error('storage'), { code: conflict ? 'storageConflict' : 'storage' }));
   }));
   saving = operation.catch(() => false);
-  return operation.then(() => { if (show) setStatus(t(state.outbox || state.claim?.pending ? 'waiting' : 'savedLocal')); return true; }).catch(e => { setStatus(t(e.code === 'storageConflict' ? 'error.storageConflict' : 'saveFailed'), true); return false; });
+  return operation.then(() => { if (show) setStatus(t(queuedTransfer() === 'idle' ? 'savedLocal' : 'waiting')); return true; }).catch(e => { setStatus(t(e.code === 'storageConflict' ? 'error.storageConflict' : 'saveFailed'), true); return false; });
 }
 async function api(path, body, token = state.token) {
   let response;
@@ -92,7 +109,7 @@ function entry() {
   if (state.claim?.code) {
     const card = el('div', undefined, 'card'); card.append(el('h2', t('codeReady')), el('code', groupedKey(state.claim.code)), el('p', t('keepCode')), el('p', t('expires', { date: date(state.claim.expires) })));
     card.append(button('useCode', () => redeem(state.claim.code), 'primary')); view.append(card);
-  } else if (state.claim?.pending) view.append(el('p', t('waiting')), button('retry', claimSaved, 'primary'));
+  } else if (queuedTransfer() === 'claim') view.append(el('p', t('waiting')), button('retry', claimSaved, 'primary'));
   else view.append(button('checkChapters', checkChapters, 'primary'));
   const filesLabel = el('label', t('importRecords')), files = el('input'); files.type = 'file'; files.multiple = true; files.accept = '.json,application/json'; filesLabel.append(files);
   files.onchange = async () => {
@@ -156,31 +173,37 @@ function chooseRecords(records) {
   info(form); const consent = checkbox(form, 'consentRecords');
   const send = el('button', t('getCode'), 'primary'); send.type = 'submit'; send.disabled = selected.length !== state.config.chapters.length;
   form.append(group(send, button('back', entry)));
-  form.onsubmit = async e => { e.preventDefault(); if (!consent.checked) return;
+  form.onsubmit = async e => { e.preventDefault(); if (!consent.checked || state.token || queuedTransfer() === 'claim') return;
     state.claim = { requestId: uid(), records: selected.map(fn => fn()), pending: true, consent: VERSION };
     if (!await save()) return; await claimSaved();
   };
   view.append(form);
 }
 async function claimSaved() {
-  if (sending || !state.claim?.pending) return;
-  sending = true;
-  try { Object.assign(state.claim, await api('claim', state.claim, ''), { pending: false }); await save(false); entry(); }
-  catch (e) { showError(e); } finally { sending = false; }
+  return sendTransfer('claim', async () => {
+    const claim = state.claim;
+    const receipt = await api('claim', claim, '');
+    if (state.claim !== claim || state.token) return;
+    Object.assign(claim, receipt, { pending: false });
+    await save(false);
+    if (state.claim === claim && !state.token) entry();
+  });
 }
 async function redeem(code) {
   state.redeem ||= { requestId: uid(), code };
   if (state.redeem.code !== code) state.redeem = { requestId: uid(), code };
   if (!await save(false)) return;
   const result = await api('redeem', state.redeem, '');
-  Object.assign(state, { token: result.token, id: result.id, keyKept: false, editing: null, drafts: {} });
+  Object.assign(state, { token: result.token, id: result.id, keyKept: false, editing: null, drafts: {}, outbox: null });
   if (!await save(false)) { keyView(); return; }
   await refresh(); render();
 }
 async function signIn(token) {
   const cleaned = token.replace(/[\s-]/g, '').toLowerCase();
   const account = await api('me', undefined, cleaned);
-  Object.assign(state, { token: cleaned, id: account.id, account, config: account.config, keyKept: true, drafts: state.id === account.id ? state.drafts || {} : {}, editing: null });
+  const sameAccount = state.id === account.id;
+  Object.assign(state, { token: cleaned, id: account.id, account, config: account.config, keyKept: true,
+    drafts: sameAccount ? state.drafts || {} : {}, outbox: sameAccount ? state.outbox : null, editing: null });
   await save(false); render();
 }
 function keyView() {
@@ -188,28 +211,33 @@ function keyView() {
   view.append(el('code', groupedKey(state.token)), button('backup', () => download(state, 'backup')),
     button('keySaved', async () => { state.keyKept = true; await save(false); home(); }, 'primary'));
 }
+function nextProgrammeAction(today) {
+  const kind = KINDS.find(kind => !latest(kind));
+  if (!kind) return { phase: 'reports-complete' };
+  const period = state.account.periods.find(p => p.kind === kind);
+  if (kind.startsWith('report') && !period) return { phase: 'awaiting-grant' };
+  return { phase: period && today < period.due ? 'not-due' : 'ready', kind, period };
+}
 function home() {
   startView(t('title'));
   if (!state.account) { view.append(button('retry', async () => { await refresh(); home(); })); return; }
-  if (state.outbox) view.append(el('p', t('waiting')), button('retry', sendOutbox, 'primary'));
-  const app = latest('application'), followup = latest('followup');
-  if (!state.outbox) {
-    const nextKind = !app ? 'application' : !followup ? 'followup' : state.account.periods.find(p => !latest(p.kind))?.kind;
-    if (nextKind) {
-      const period = state.account.periods.find(p => p.kind === nextKind);
-      const card = el('div', undefined, 'card'); card.append(el('p', t('nextAction'), 'step'), el('h2', t(nextKind)));
+  if (queuedTransfer() === 'submission') view.append(el('p', t('waiting')), button('retry', sendOutbox, 'primary'));
+  else {
+    const { phase, kind, period } = nextProgrammeAction(new Date().toISOString().slice(0, 10));
+    if (phase === 'ready' || phase === 'not-due') {
+      const card = el('div', undefined, 'card'); card.append(el('p', t('nextAction'), 'step'), el('h2', t(kind)));
       if (period) card.append(el('p', t('reportDates', { from: date(period.from), due: date(period.due) })));
-      if (!period || new Date().toISOString().slice(0, 10) >= period.due) card.append(button(state.drafts?.[nextKind] ? 'continue' : 'start', () => startDraft(nextKind), 'primary'));
+      if (phase === 'ready') card.append(button(state.drafts?.[kind] ? 'continue' : 'start', () => startDraft(kind), 'primary'));
       else card.append(el('p', t('notDue', { date: date(period.due) })));
       view.append(card);
-    } else if (!state.account.grant) view.append(el('p', t('awaitingGrant'), 'card'));
+    } else if (phase === 'awaiting-grant') view.append(el('p', t('awaitingGrant'), 'card'));
   }
   if (state.account.draft && !state.drafts?.[state.account.draft.kind]) view.append(button('useServerDraft', async () => {
     const d = validateDraft(state.account.draft, state.config); state.drafts ||= {}; state.drafts[d.kind] = d; state.editing = d.kind; await save(); editForm();
   }));
   if (state.account.submissions.length) {
     view.append(el('h2', t('pastReports')));
-    for (const kind of ['application', 'followup', 'report2', 'report4', 'report6']) {
+    for (const kind of KINDS) {
       const sub = latest(kind); if (!sub) continue;
       const card = el('div', undefined, 'card'); card.append(el('h2', t(kind)), el('p', t(`grade.${sub.status}`)), button('view', () => sentView(sub)));
       view.append(card);
@@ -280,6 +308,23 @@ function stepsFor(draft) {
   ];
 }
 const moneyKeys = new Set([...MONEY, ...OPTIONAL_MONEY, 'openingCash', 'closingCash', 'spendAmount', 'nextCustomers', 'nextCosts']);
+const activeDraft = (draft, step) => !state.outbox && state.editing === draft.kind && state.drafts?.[draft.kind] === draft && draft.step === step;
+
+async function moveDraft(draft, from, to) {
+  if (!activeDraft(draft, from) || to < 0 || to >= stepsFor(draft).length) return;
+  draft.step = to;
+  await save(to > from);
+  if (activeDraft(draft, to)) editForm();
+}
+
+async function leaveDraft(draft, index) {
+  if (!activeDraft(draft, index)) return;
+  const active = state;
+  state.editing = null;
+  await save();
+  if (state === active && !state.editing) home();
+}
+
 function control(parent, path, draft) {
   const key = path.split('.').at(-1), a = draft.answers;
   const options = key === 'help' ? HELP : key === 'stage' ? ['testing', 'trading'] : key === 'source' ? ['records', 'estimate', 'mixed'] : null;
@@ -308,7 +353,7 @@ function showChecks(parent, kind, answers) {
 }
 function editForm() {
   const draft = state.drafts[state.editing], steps = stepsFor(draft); draft.step = Math.max(0, Math.min(draft.step, steps.length - 1));
-  const step = steps[draft.step];
+  const index = draft.step, step = steps[index];
   if (step.review) return reviewForm(draft, steps);
   const title = step.period === undefined ? t(step.title) : t('forecastTitle', { period: t('period', { from: step.period * 2 + 1, to: step.period * 2 + 2 }) });
   startView(title, t('shortAnswers'));
@@ -337,9 +382,9 @@ function editForm() {
   if (step.photo) photoControl(form, draft);
   if (step.example) { const help = el('details'); help.append(el('summary', t('example')), el('p', t(`example.${step.example}`))); form.append(help); }
   const next = el('button', t('next'), 'primary'); next.type = 'submit';
-  const back = button('back', async () => { draft.step--; await save(false); editForm(); }); back.disabled = draft.step === 0;
-  form.append(group(next, back, button('saveLeave', async () => { state.editing = null; await save(); home(); })));
-  form.onsubmit = async e => { e.preventDefault(); if (!form.checkValidity()) return form.reportValidity(); draft.step++; await save(); editForm(); };
+  const back = button('back', () => moveDraft(draft, index, index - 1)); back.disabled = index === 0;
+  form.append(group(next, back, button('saveLeave', () => leaveDraft(draft, index))));
+  form.onsubmit = e => { e.preventDefault(); if (!form.checkValidity()) return form.reportValidity(); return moveDraft(draft, index, index + 1); };
   view.append(form);
 }
 async function compressPhoto(file) {
@@ -372,41 +417,61 @@ function answerSummary(parent, draft, editable = false) {
       if (step.period !== undefined) section.append(el('p', t('period', { from: step.period * 2 + 1, to: step.period * 2 + 2 }), 'hint'));
       section.append(el('strong', fieldLabel(path, draft.kind.startsWith('report'))), el('p', display));
     }
-    if (editable) section.append(button('edit', async () => { draft.step = index; await save(false); editForm(); }, 'small'));
+    if (editable) section.append(button('edit', () => moveDraft(draft, steps.length - 1, index), 'small'));
     parent.append(section);
   });
   if (draft.answers.evidence) { const image = el('img'); image.src = `data:image/jpeg;base64,${draft.answers.evidence.data}`; image.alt = t('photoAttached'); image.className = 'preview'; parent.append(image); }
 }
 function reviewForm(draft, steps) {
+  const index = steps.length - 1;
   startView(t('review'), t('reviewHint'));
   const form = el('form'); answerSummary(form, draft, true); showChecks(form, draft.kind, draft.answers); info(form);
   form.append(el('p', t('rules')), el('p', t('penaltyRule')));
   const consent = checkbox(form, 'consentFinance'), rules = checkbox(form, 'agreeRules');
   const photo = draft.answers.evidence ? checkbox(form, 'consentPhoto') : null;
   const send = el('button', t('send'), 'primary'); send.type = 'submit';
-  form.append(group(send, button('back', async () => { draft.step = steps.length - 2; await save(false); editForm(); }), button('saveLeave', async () => { state.editing = null; await save(); home(); }), button('saveOnline', async () => {
+  form.append(group(send, button('back', () => moveDraft(draft, index, index - 1)), button('saveLeave', () => leaveDraft(draft, index)), button('saveOnline', async () => {
+    if (!activeDraft(draft, index)) return;
     if (!consent.checked || photo && !photo.checked) throw { code: 'consent' };
     const r = await api('draft', { draft, revision: state.account.draftRevision }); state.account.draftRevision = r.revision; await save(false); setStatus(t('savedOnline'));
   })));
-  form.onsubmit = async e => { e.preventDefault(); if (!consent.checked || !rules.checked || photo && !photo.checked) return;
+  form.onsubmit = async e => { e.preventDefault(); if (!activeDraft(draft, index) || !consent.checked || !rules.checked || photo && !photo.checked) return;
     try {
       draft.answers.language = getLanguage(); const answers = validateAnswers(draft.kind, draft.answers, state.config);
       state.outbox = { appId: state.id, requestId: uid(), kind: draft.kind, answers, consent: VERSION, rules: VERSION,
         ...(draft.correctionOf ? { correctionOf: draft.correctionOf, correctionReason: draft.correctionReason } : {}) };
-      state.editing = null; if (!await save()) return; home(); await sendOutbox();
+      state.editing = null;
+      const request = state.outbox;
+      await save();
+      if (state.outbox === request) { home(); await sendOutbox(); }
     } catch (err) { showError(err); }
   };
   view.append(form);
 }
 async function sendOutbox() {
-  if (sending || !state.outbox || state.outbox.appId !== state.id) return;
-  sending = true;
-  try {
-    const sent = await api('submit', state.outbox);
-    await refresh(); // Keep the same request until the receipt is visible after a lost response.
-    delete state.drafts[state.outbox.kind]; state.outbox = null;
-    await save(false); setStatus(t('sent')); sentView(state.account.submissions.find(s => s.id === sent.id));
-  } catch (e) { showError(e); } finally { sending = false; }
+  return sendTransfer('submission', async () => {
+    const request = state.outbox, token = state.token;
+    const isCurrent = () => state.outbox === request && state.token === token;
+    const sent = await api('submit', request, token);
+    if (!isCurrent()) return;
+    const account = await api('me', undefined, token);
+    if (!isCurrent()) return;
+    const receipt = account.submissions.find(s => s.id === sent.id);
+    if (!receipt) throw { code: 'serviceUnavailable' };
+    const active = state;
+    const draft = active.drafts?.[request.kind];
+    if (active.drafts) delete active.drafts[request.kind];
+    Object.assign(active, { account, config: account.config, outbox: null });
+    const saved = await save(false);
+    if (state !== active || state.token !== token || state.outbox) return;
+    if (!saved) {
+      if (draft) state.drafts[request.kind] = draft;
+      state.outbox = request;
+      home();
+      return;
+    }
+    setStatus(t('sent')); sentView(receipt);
+  });
 }
 function sentView(sub, admin = false) {
   startView(t(sub.kind), t(`grade.${sub.status}`));
@@ -503,5 +568,9 @@ try {
   try { state.config = await api('config', undefined, ''); if (state.token && !reviewMode) await refresh(); else await save(false); } catch (e) { showError(e); }
   document.querySelector('#home').onclick = async e => { e.preventDefault(); state.editing = null; await save(false); render(); };
   render();
-  window.addEventListener('online', () => { if (reviewMode) return; if (state.claim?.pending) claimSaved(); else if (state.outbox) sendOutbox(); });
+  window.addEventListener('online', () => {
+    if (reviewMode) return;
+    if (queuedTransfer() === 'claim') claimSaved();
+    if (queuedTransfer() === 'submission') sendOutbox();
+  });
 } catch { view.textContent = document.querySelector('#startup').textContent; }

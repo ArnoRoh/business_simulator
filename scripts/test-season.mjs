@@ -39,6 +39,16 @@ for (const mode of ['close', 'nothing']) {
 s = fresh(); s.week = 8; s.phase = 'event'; s.pending = 'payment';
 assert(can(s, { type: 'plan', patch: { trays: 5 } })); assert(!can(s, { type: 'run' }));
 assert(can(s, { type: 'borrow' }));
+s = next(fresh(), 'run');
+assert.deepEqual([s.phase, s.pending], ['event', 'pot']);
+s = next(s, 'answer', { option: 'later' });
+assert.deepEqual([s.phase, s.pending], ['event', 'neema']);
+s = next(s, 'answer', { option: 'no' });
+assert.deepEqual([s.phase, s.pending], ['plan', null]);
+s = next(s, 'close');
+assert.deepEqual([s.phase, s.pending], ['closed', null]);
+assert(!can(s, { type: 'close' }) && !can(s, { type: 'run' }));
+assert(can(s, { type: 'help' }));
 s = fresh(); s.helper = { skill: 60, trained: false }; s.payables.push({ who: 'juma', amount: 1000, due: 1 });
 s = next(s, 'trainHelper'); assert(s.helper.training && s.helper.trained);
 s = next(s, 'endHelper'); assert.equal(s.helper, null); assert(s.payables.some(x => x.who === 'juma'));

@@ -150,6 +150,18 @@ try {
   await portal.processNext(); assert.equal(requests.length, sentBeforeChange, 'Do not send old consent to a new recipient');
   portal.config.aiRecipient = originalRecipient;
   providerMode = 'ok'; await api('admin/regrade', { appId: user.id, submissionId: r6.id }, admin); await portal.processNext();
+  const lease = portal.db.prepare("UPDATE submissions SET status='grading',attempts=?,lease='synthetic-lease',lease_until=? WHERE id=?");
+  lease.run(1, new Date(time.getTime() + 1000).toISOString(), r6.id);
+  await api('admin/regrade', { appId: user.id, submissionId: r6.id }, admin, 409);
+  time = new Date(time.getTime() + 2000);
+  assert.equal(await portal.processNext(), true, 'An expired lease with attempts left can be reclaimed');
+  const gradeRow = () => portal.db.prepare('SELECT status,attempts,lease FROM submissions WHERE id=?').get(r6.id);
+  assert.deepEqual({ ...gradeRow() }, { status: 'completed', attempts: 2, lease: null });
+  lease.run(3, '2026-01-01T00:00:00.000Z', r6.id);
+  const beforeExpiry = requests.length;
+  assert.equal(await portal.processNext(), false);
+  assert.equal(requests.length, beforeExpiry, 'An expired last attempt is marked unavailable without another request');
+  assert.deepEqual({ ...gradeRow() }, { status: 'unavailable', attempts: 3, lease: null });
   const recovered = await api('admin/recovery', { appId: user.id, reason: 'Synthetic recovery request independently checked' }, admin);
   await api('me', undefined, user.token, 401); await api('redeem', redemption, null, 409);
   assert.equal((await api('export', undefined, recovered.token)).records.length, 4);
@@ -192,7 +204,7 @@ try {
       await page.getByRole('button', { name: 'Continue', exact: true }).click();
       assert.equal(await page.locator('[name=business]').inputValue(), 'Synthetic browser business');
       await page.locator('summary').first().click();
-      await page.getByRole('button', { name: 'Next', exact: true }).click();
+      await page.getByRole('button', { name: 'Next', exact: true }).evaluate(button => { button.click(); button.click(); });
       await page.locator('[name=action]').fill('Try five paid orders'); await page.locator('[name=success]').fill('Five paid orders');
       await page.getByRole('button', { name: 'Next', exact: true }).click();
       await page.locator('[name=openingCash]').fill('100');
@@ -230,6 +242,7 @@ try {
       await page.getByRole('heading', { name: 'Two checks and a game question', exact: true }).waitFor();
       const browserApp = (await api('admin/list', undefined, admin))[0];
       await api('admin/grant', { appId: browserApp.id, date: time.toISOString().slice(0, 10), reason: 'Synthetic browser grant' }, admin);
+      await page.clock.setFixedTime(time);
       await page.getByRole('button', { name: 'Back', exact: true }).click(); await page.getByRole('button', { name: 'Try again', exact: true }).click();
       await page.getByText(/This report opens on/).waitFor();
       time = new Date(addMonths(time.toISOString().slice(0, 10), 6) + 'T12:00:00Z');

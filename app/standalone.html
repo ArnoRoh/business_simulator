@@ -6873,6 +6873,12 @@ const ui = NS_ui;
 const CHAPTERS_URL = './content/chapters.json';
 const UI_STRINGS_URL = './content/ui.json';
 const LANGUAGE_KEY = 'business-simulator-language';
+const TURN_TRANSITIONS = {
+  situation: { commit: 'reveal' },
+  predict: { commit: 'reveal' }, // Saved drafts from the former prediction step.
+  reveal: { advance: 'situation', recap: 'episode' },
+  episode: { continue: 'situation' },
+};
 
 const dom = {};
 let chapters = [];
@@ -6963,8 +6969,11 @@ function persist() {
 }
 
 function currentTurn() {
-  return scenario.turns[session.turnIndex];
+  return scenario?.turns[session?.turnIndex];
 }
+
+const nextTurnPhase = event => TURN_TRANSITIONS[session?.phase]?.[event];
+const canDecide = () => !session?.completed && currentTurn() && nextTurnPhase('commit');
 
 function chosenOption() {
   const turn = currentTurn();
@@ -7097,7 +7106,7 @@ function addHelp(container, turn) {
 function renderAll() {
   if (session.phase === 'episode') { renderEpisode(); return; }
   const turn = currentTurn();
-  if (!turn) { renderEnd(); return; }
+  if (!turn || session.completed) { completeChapter(); renderEnd(); return; }
   renderChrome();
   dom.pnlToggle.hidden = false;
   dom.pnlWrap.hidden = dom.pnlToggle.getAttribute('aria-expanded') !== 'true';
@@ -7158,7 +7167,7 @@ function renderAll() {
 }
 
 function onSeekInfo(item) {
-  if (session.phase === 'reveal' || session.sought.includes(item.id)) return;
+  if (!canDecide() || session.sought.includes(item.id)) return;
   session.turnOpening ||= JSON.parse(JSON.stringify(session.state));
   session.sought.push(item.id);
   session.state = { ...session.state, cash: session.state.cash - (item.costCash || 0), ownerHoursUsed: session.state.ownerHoursUsed + (item.costHours || 0) };
@@ -7166,6 +7175,7 @@ function onSeekInfo(item) {
   persist(); renderAll();
 }
 function onDiagnose(pickedKey) {
+  if (!canDecide() || session.diagnosed !== null) return;
   const turn = currentTurn();
   const answer = ui.diagnosisAnswer(turn, session.state);
   session.diagnosed = pickedKey;
@@ -7174,11 +7184,13 @@ function onDiagnose(pickedKey) {
   persist(); renderAll(); focusTask();
 }
 function onChooseOption(option) {
+  if (!canDecide()) return;
   session.chosenOptionId = option.id;
   session.inputMethod = 'choice';
   commitTurn();
 }
 function onCommitNumber(value, method = 'typed') {
+  if (!canDecide()) return;
   const input = currentTurn().decision.input;
   if (!Number.isFinite(value) || (input && (value < input.min || value > input.max))) return;
   if (input && /(^|\.)(staff|capacity|demand)$/.test(input.field) && !Number.isInteger(value)) return;
@@ -7186,11 +7198,12 @@ function onCommitNumber(value, method = 'typed') {
   commitTurn();
 }
 function onCommitAllocation(split) {
+  if (!canDecide()) return;
   session.split = split; session.inputMethod = 'allocation';
   commitTurn();
 }
 function commitTurn() {
-  if (session.phase === 'reveal') return;
+  if (!canDecide()) return;
   const turn = currentTurn();
   const beforeState = JSON.parse(JSON.stringify(session.state));
   const opt = chosenOption();
@@ -7212,21 +7225,23 @@ function commitTurn() {
   record.observe(session.record, { kind: 'outcome', turnId: turn.id, cash: result.cash, profit: result.profit, state: result.state, calculationVersion: CALCULATION_VERSION });
   session.result = result; session.state = result.state;
   session.history.push(...result.weekly);
-  session.phase = 'reveal';
+  session.phase = nextTurnPhase('commit');
   persist(); renderAll(); focusTask();
   ui.renderStats(dom.stats, session.state, beforeState);
   ui.animateTrade(dom.scene, result.cash.closing - result.cash.opening);
 }
 function onNext() {
   const turn = currentTurn();
-  if (!turn.id.startsWith('recovery-')) session.authoredDone = (session.authoredDone || 0) + 1;
+  if (!turn || !nextTurnPhase('advance')) return;
+  const authored = !turn.id.startsWith('recovery-');
+  if (authored) session.authoredDone = (session.authoredDone || 0) + 1;
   if (!dom.pnlWrap.hidden) session.seenLines = [...new Set([...(session.seenLines || []), ...(session.shownLines || [])])];
   session.turnIndex += 1;
-  Object.assign(session, { phase: 'situation', sought: [], chosenOptionId: null, predictedId: null, inputValue: null, split: null, diagnosed: null, predictedValue: null, draftValue: null, draftPrediction: null, inputMethod: null, assistance: [], turnOpening: null, result: null });
+  Object.assign(session, { sought: [], chosenOptionId: null, predictedId: null, inputValue: null, split: null, diagnosed: null, predictedValue: null, draftValue: null, draftPrediction: null, inputMethod: null, assistance: [], turnOpening: null, result: null });
   if (scenario.recovery && needsRecovery(session.state) && session.recoveriesUsed < 2 && session.authoredDone < 20) {
     session.recoveriesUsed += 1; insertRecovery(session.turnIndex, session.recoveriesUsed); session.recoveryAt.push(session.turnIndex);
   }
-  if (!turn.id.startsWith('recovery-') && session.authoredDone % 5 === 0 ) session.phase = 'episode';
+  session.phase = nextTurnPhase(authored && session.authoredDone % 5 === 0 ? 'recap' : 'advance');
   persist(); renderAll(); focusTask();
 }
 function renderEpisode() {
@@ -7249,7 +7264,11 @@ function renderEpisode() {
   card.appendChild(ui.el('p', 'lesson', localised(definition?.takeaway) || t('episode.takeaway')));
   card.appendChild(recap);
   const next = ui.el('button', 'btn btn-primary', t('episode.continue'));
-  next.addEventListener('click', () => { session.phase = 'situation'; persist(); renderAll(); focusTask(); });
+  next.addEventListener('click', () => {
+    const phase = nextTurnPhase('continue');
+    if (!phase) return;
+    session.phase = phase; persist(); renderAll(); focusTask();
+  });
   const stop = ui.el('button', 'btn btn-ghost', t('episode.stop'));
   stop.addEventListener('click', () => { scenario = null; renderChapterSelect(); });
   card.appendChild(next); card.appendChild(stop); dom.decision.appendChild(card);
@@ -7321,6 +7340,15 @@ function bankCarry() {
   store.saveCarry(carry);
 }
 
+function completeChapter() {
+  if (session.completed) return;
+  if (scenario.goal) session.record.goalProgress = evaluateGoal(session.state, scenario.goal);
+  bankCarry();
+  session.completed = true;
+  session.record.carriedFlags = { ...carry.flags };
+  persist();
+}
+
 function renderEnd(partial = false, recordOnly = false) {
   document.querySelector('.app').dataset.screen = 'end';
   dom.business.hidden = true;
@@ -7344,14 +7372,6 @@ function renderEnd(partial = false, recordOnly = false) {
     ui.renderGoal(dom.goal, session.record.goalProgress, scenario.goal);
   }
 
-  // The carried flags are banked here, at the one point a chapter is definitely
-  // finished. They are facts about what was done, recorded alongside the observations
-  // and never rolled into anything.
-  if (!partial && !session.completed) {
-    bankCarry(); session.completed = true;
-    session.record.carriedFlags = { ...carry.flags };
-    persist();
-  }
   if (!session.completed) session.record.carriedFlags = collectCarry(session.state, session.carryAtStart || {});
   if (!partial && !recordOnly) {
     ui.renderChapterTransition(dom.decision, chapters, scenario.id, carry, session.state,

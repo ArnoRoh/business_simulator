@@ -14,14 +14,15 @@ const LANG = 'mv-bs-season-language';
 const GUIDE = 'mv-bs-season-controls-seen';
 const FILE = location.protocol === 'file:';
 const ONLINE = 'https://arnoroh.github.io/business_simulator/';
-let content, rec = null, status = 'ok', blocked = false, busy = false, offline = false, legacyFound = false, runs = [];
+let content, rec = null, status = 'ok', offline = false, legacyFound = false, runs = [];
+let operation = null;
+let playback = 'idle';
 let shown = null; // What the last action showed. Not stored: the record holds the facts.
 let timer = 0;
 let lastView = null, motion = false; // The previous stall picture; motion: the last action may animate.
 let sheetKey = null; // The stall part whose panel is open.
 let resultOpen = true; // The latest week's result card is expanded until the learner moves on.
 let counting = 0; // Animation frame of the cash counter during playback.
-let saving = Promise.resolve();
 let reportable = false; // This host accepts progress reports (GET ./telemetry answered 204).
 const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 const sum = list => list.reduce((a, b) => a + b, 0);
@@ -58,26 +59,39 @@ async function persist() {
   renderStatus();
 }
 
-// Apply actions, then save the actions and their result together before showing them.
-async function commit(actions) {
-  if (busy || blocked || status !== 'ok') return null;
-  busy = true;
-  let s = rec.state;
-  const log = [...rec.log], results = [];
+// Only one operation owns the active record and its revision at a time.
+async function recordOperation(kind, work) {
+  if (operation) return;
+  operation = { kind };
   try {
-    for (const action of actions) {
-      const out = step(s, action);
-      log.push({ n: log.length + 1, at: new Date().toISOString(), week: s.week, language: getLanguage(), phase: s.phase, event: s.pending, automaticHelp: Boolean(document.querySelector('.limit-note')), action, result: out.result });
-      shown = feedback(action, out.result, s);
-      reportAction(action, s, out.state, out.result);
-      s = out.state; results.push(out.result);
+    operation.done = work();
+    return await operation.done;
+  } finally { operation = null; }
+}
+
+// Apply actions, then save the actions and their result together before showing them.
+async function commit(actions, kind = 'saving') {
+  if (status !== 'ok' || operation) return null;
+  return recordOperation(kind, async () => {
+    let s = rec.state;
+    const log = [...rec.log], results = [];
+    try {
+      for (const action of actions) {
+        const out = step(s, action);
+        log.push({ n: log.length + 1, at: new Date().toISOString(), week: s.week, language: getLanguage(), phase: s.phase, event: s.pending, automaticHelp: Boolean(document.querySelector('.limit-note')), action, result: out.result });
+        shown = feedback(action, out.result, s);
+        reportAction(action, s, out.state, out.result);
+        s = out.state; results.push(out.result);
+      }
+    } catch {
+      render();
+      return null;
     }
-  } catch { busy = false; render(); return null; }
-  rec = { ...rec, state: s, log };
-  saving = persist().then(refreshRuns);
-  await saving;
-  busy = false;
-  return results;
+    rec = { ...rec, state: s, log };
+    await persist();
+    await refreshRuns();
+    return results;
+  });
 }
 
 // Live play and reopening a record show the same facts, translated at render time.
@@ -107,7 +121,7 @@ function report(step, extra = {}) {
   const id = consent()?.id;
   if (!id || !navigator.sendBeacon) return;
   // ponytail: fire-and-forget; reports made offline are lost. Queue them if offline drop-off matters.
-  navigator.sendBeacon('./telemetry', JSON.stringify({ id, step, week: rec?.state.week, run: rec?.run, lang: getLanguage(), v: `${content.version}-${CALC_VERSION}`, ...extra }));
+  navigator.sendBeacon('./telemetry', JSON.stringify({ id, step, week: rec?.state?.week, run: rec?.run, lang: getLanguage(), v: `${content.version}-${CALC_VERSION}`, ...extra }));
 }
 // One report per committed action that marks progress.
 function reportAction(action, before, after, result) {
@@ -127,12 +141,14 @@ const act = action => async () => {
 const plan = (patch) => act({ type: 'plan', patch });
 
 async function runWeeks(until) {
-  await saving;
+  // Clicking Trade can blur a plan input and start its save first.
+  if (operation?.kind === 'saving') await operation.done;
+  if (status !== 'ok' || operation) return;
   const actions = [{ type: 'run' }];
   if (!can(rec.state, actions[0])) return;
   let s = step(rec.state, actions[0]).state;
   while (until && quiet(s) && !s.history.at(-1).late.length && !s.history.at(-1).notes.length && actions.length < 8) { actions.push({ type: 'run' }); s = step(s, { type: 'run' }).state; }
-  const results = await commit(actions);
+  const results = await commit(actions, 'trading');
   if (!results) return;
   shown = { kind: 'result', results }; resultOpen = true;
   render(reduced());
@@ -142,8 +158,8 @@ async function runWeeks(until) {
 
 function play(result) {
   const scene = $('scene');
-  clearTimeout(timer);
   if (reduced()) return;
+  playback = 'playing';
   const ms = animateWeek(scene, result, { day: n => t('day', { n }), soldOut: t('soldOut') });
   $('skip').hidden = false;
   timer = setTimeout(stop, ms);
@@ -156,16 +172,19 @@ function play(result) {
   };
   counting = requestAnimationFrame(tick);
 }
-function stop() {
-  const playing = $('scene').classList.contains('playing');
+function cancelPlayback() {
+  playback = 'idle';
   clearTimeout(timer); cancelAnimationFrame(counting);
-  $('scene').classList.remove('playing'); $('scene').classList.add('done');
+  $('scene').classList.remove('playing');
   $('skip').hidden = true;
+}
+function stop() {
+  if (playback !== 'playing') return;
+  cancelPlayback();
+  $('scene').classList.add('done');
   if (rec) renderTop();
-  if (playing) {
-    for (const el of document.querySelectorAll('.strip .pill')) { el.classList.remove('bump'); void el.offsetWidth; el.classList.add('bump'); }
-    document.querySelector('#main [data-testid=result]')?.focus();
-  }
+  for (const el of document.querySelectorAll('.strip .pill')) { el.classList.remove('bump'); void el.offsetWidth; el.classList.add('bump'); }
+  document.querySelector('#main [data-testid=result]')?.focus();
 }
 
 // ---- top: summary strip, calendar, scene ---------------------------------------
@@ -205,7 +224,7 @@ function renderTop() {
   const scene = $('scene');
   const prev = motion && !reduced() ? lastView : null;
   motion = false;
-  if (!scene.classList.contains('playing')) {
+  if (playback === 'idle') {
     scene.innerHTML = drawScene(v, prev);
     const fill = scene.querySelector('.tin .fill');
     if (prev && prev.cash !== v.cash) requestAnimationFrame(() => requestAnimationFrame(() => { fill.style.transform = `scaleY(${level(v.cash)})`; }));
@@ -216,8 +235,9 @@ function renderTop() {
 
 function renderStatus() {
   const saved = $('saved');
-  saved.textContent = t(`saved.${status}`);
-  saved.className = status === 'ok' ? 'ok' : 'warn';
+  const saveStatus = status === 'unreadable' ? 'ok' : status;
+  saved.textContent = t(`saved.${saveStatus}`);
+  saved.className = saveStatus === 'ok' ? 'ok' : 'warn';
   $('retry').hidden = status !== 'failed'; $('retry').textContent = t('retry');
   $('reload').hidden = status !== 'conflict'; $('reload').textContent = t('reload');
   $('offline').textContent = t(offline ? 'offline.ready' : 'offline.no');
@@ -366,7 +386,7 @@ function recap(results) {
 // The fixed game bar holds the trade action; events and reviews carry their own buttons.
 function renderBar(s) {
   const bar = $('bar');
-  bar.replaceChildren(...(blocked || s.phase !== 'plan' ? [] : [
+  bar.replaceChildren(...(s.phase !== 'plan' ? [] : [
     btn(h('span', {}, '▶ ', t('run', { n: s.week })), 'run', { class: 'primary go', disabled: status !== 'ok', onclick: () => runWeeks(false) }),
     s.history.length > 0 ? btn(icon('fast'), 'runUntil', { class: 'secondary fast', 'aria-label': t('runUntil'), title: t('runUntil'), disabled: status !== 'ok', onclick: () => runWeeks(true) }) : null,
   ].filter(Boolean)));
@@ -396,7 +416,7 @@ function tradingPicture(r) {
 // The complete audit is learning feedback. It does not fabricate business receipts
 // for the notebook mechanic and does not record a view as independent bookkeeping.
 function showHistory(week = rec.state.history.at(-1)?.week) {
-  if (!week || blocked) return;
+  if (!week || status === 'unreadable') return;
   const history = rec.state.history, r = history.find(x => x.week === week);
   if (!r) return;
   stop();
@@ -578,13 +598,17 @@ const SPOTS = ['buy', 'cook', 'collect', 'money', 'sell'];
 function renderSpots(highlight) {
   const nav = $('spots'), s = rec.state;
   nav.setAttribute('aria-label', t('spots'));
-  nav.hidden = blocked || !['plan', 'event'].includes(s.phase);
+  nav.hidden = status === 'unreadable' || !['plan', 'event'].includes(s.phase);
+  if (nav.hidden) {
+    nav.replaceChildren();
+    if ($('sheet').open) $('sheet').close();
+    return;
+  }
   // A red count marks something waiting: debts due to collect, bills or payments due.
   const due = { collect: s.receivables.filter(x => x.due <= s.week).length, money: s.payables.filter(x => x.who !== 'bakari').length + s.payments.filter(p => p.status === 'due' && p.due <= s.week).length };
   nav.replaceChildren(...SPOTS.map(key => h('button', { type: 'button', class: `spot${highlight === key ? ' limit' : ''}`, 'data-spot': key,
     'aria-label': t(`manage.${key}`), title: t(`manage.${key}`), 'aria-haspopup': 'dialog', onclick: () => openSheet(key) },
     h('span', { class: 'badge' }, icon(key), due[key] ? h('b', { class: 'count', text: due[key] }) : null), h('span', { class: 'spot-label', text: t(`spot.${key}`) }))));
-  if (nav.hidden && $('sheet').open) $('sheet').close();
 }
 function openSheet(key) {
   sheetKey = key;
@@ -639,9 +663,7 @@ function reviewCard(s) {
 }
 
 function render(focusResult = false) {
-  clearTimeout(timer);
-  $('scene').classList.remove('playing');
-  $('skip').hidden = true;
+  cancelPlayback();
   const planOpen = document.querySelector('[data-testid=plan-editor]')?.open;
   const active = document.activeElement;
   const focused = active?.dataset.field ? `[data-field="${active.dataset.field}"]${active.type === 'radio' ? `[value="${active.value}"]` : ''}` : active?.dataset.for ? `[data-action="${active.dataset.action}"][data-for="${active.dataset.for}"]`
@@ -654,10 +676,10 @@ function render(focusResult = false) {
   $('guide-lang').textContent = t('otherLang'); $('guide-lang').lang = $('lang').lang;
   const main = $('main');
   let spotHighlight = '';
-  document.body.classList.toggle('opening', !blocked && !rec.state.history.length);
+  document.body.classList.toggle('opening', status !== 'unreadable' && !rec.state.history.length);
   main.replaceChildren();
   renderStatus();
-  if (blocked) {
+  if (status === 'unreadable') {
     $('history-open').hidden = true;
     renderSpots(''); $('bar').replaceChildren();
     main.append(h('section', { class: 'card' }, h('p', { text: t('unreadable') }), btn(t('export'), 'export', { class: 'primary', onclick: exportRecord }),
@@ -753,41 +775,49 @@ function exportRecord() {
   setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
 
-async function refreshRuns() { try { runs = await store.list(); } catch { runs = rec ? [{ id: rec.id, run: rec.run, week: rec.state.week }] : []; } }
+async function refreshRuns() { try { runs = await store.list(); } catch { runs = rec ? [{ id: rec.id, run: rec.run, week: rec.state?.week }] : []; } }
 
 async function newRun() {
-  if (status !== 'ok' && rec && !confirm(t('unsavedLeave'))) return;
-  if (rec && !blocked && !confirm(t('newRunAsk'))) return;
-  await refreshRuns();
-  rec = newRecord(Math.max(0, ...runs.map(r => r.run)) + 1);
-  report('newRun');
-  blocked = false; shown = null; status = 'ok';
-  await persist(); await refreshRuns(); render();
+  return recordOperation('creating', async () => {
+    if (hasUnsavedRecord() && !confirm(t('unsavedLeave'))) return;
+    if (rec && status !== 'unreadable' && !confirm(t('newRunAsk'))) return;
+    await refreshRuns();
+    rec = newRecord(Math.max(0, ...runs.map(r => r.run)) + 1);
+    report('newRun');
+    shown = null;
+    await persist(); await refreshRuns(); render();
+  });
 }
 async function openRun(id) {
-  if (status !== 'ok' && !confirm(t('unsavedLeave'))) return;
-  const r = await store.read(id);
-  if (!r) return;
-  status = 'ok'; load(r); await store.activate(id).catch(() => {}); render();
+  return recordOperation('opening', async () => {
+    if (hasUnsavedRecord() && !confirm(t('unsavedLeave'))) return;
+    const r = await store.read(id);
+    if (!r) return;
+    load(r); await store.activate(id).catch(() => {}); render();
+  });
 }
 async function deleteRun(id) {
-  if (!confirm(t('deleteAsk'))) return;
-  await store.remove(id).catch(() => {}); await refreshRuns(); render();
+  return recordOperation('deleting', async () => {
+    if (id === rec?.id || !confirm(t('deleteAsk'))) return;
+    await store.remove(id).catch(() => {}); await refreshRuns(); render();
+  });
 }
+const hasUnsavedRecord = () => status === 'failed' || status === 'conflict';
 
 // Reopen a saved run only if its actions reproduce its saved state under these rules.
 function load(r) {
   rec = r;
   shown = null;
+  status = 'unreadable';
   try {
-    blocked = r.schema !== store.SCHEMA || r.version !== store.VERSION || r.content?.id !== content.id || r.content?.version !== content.version || r.calc !== CALC_VERSION;
-    if (blocked) return;
+    if (r.schema !== store.SCHEMA || r.version !== store.VERSION || r.content?.id !== content.id || r.content?.version !== content.version || r.calc !== CALC_VERSION) return;
     const last = r.log.at(-1), before = replay(r.seed, r.log.slice(0, -1).map(e => e.action));
     const out = last ? step(before, last.action) : { state: before };
-    blocked = JSON.stringify(out.state) !== JSON.stringify(r.state);
-    if (!blocked && last) shown = feedback(last.action, out.result, before);
+    if (JSON.stringify(out.state) !== JSON.stringify(r.state)) return;
+    if (last) shown = feedback(last.action, out.result, before);
+    status = 'ok';
   }
-  catch { blocked = true; }
+  catch { /* Keep the original bytes available for download. */ }
 }
 
 async function checkOffline() {
@@ -823,7 +853,11 @@ async function init() {
   $('guide').addEventListener('close', () => {
     $('guide-open').focus({ preventScroll: true });
   });
-  $('retry').onclick = async () => { try { await store.open(); } catch { /* persist shows the error */ } await persist(); render(); };
+  $('retry').onclick = () => recordOperation('retrying', async () => {
+    if (status !== 'failed') return;
+    try { await store.open(); } catch { /* persist shows the error */ }
+    await persist(); render();
+  });
   $('reload').onclick = () => location.reload();
   $('skip').onclick = stop;
   $('history').addEventListener('close', () => $('history-body').replaceChildren());
@@ -843,7 +877,7 @@ async function init() {
   render();
   let guideSeen = false;
   try { guideSeen = localStorage.getItem(GUIDE) === '1'; } catch { /* Show the guide without storage. */ }
-  if (!blocked && !guideSeen) $('guide').showModal();
+  if (status !== 'unreadable' && !guideSeen) $('guide').showModal();
   checkOffline().catch(() => {});
   fetch('./telemetry', { cache: 'no-store' }).then(r => {
     reportable = r.status === 204;

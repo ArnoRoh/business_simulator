@@ -145,6 +145,10 @@ const pieces_ = s => s.small ? P.smallPieces : P.pieces;
 // ---- events -----------------------------------------------------------------
 
 const payment = s => s.payments.find(p => p.status === 'due' && p.due === s.week);
+const PAYMENT_TRANSITIONS = {
+  due: { pay: 'paid', borrow: 'paid', defer: 'deferred', short: 'missed' },
+  deferred: { pay: 'paid', borrow: 'paid', short: 'missed' },
+};
 const EVENTS = [
   ['payment', s => payment(s)],
   ['pot', s => s.week === 2 && s.pots < 2],
@@ -178,9 +182,8 @@ const OPTIONS = {
 export const eventOptions = id => OPTIONS[id] || [];
 
 function arrive(s) {
-  s.phase = 'plan'; s.pending = null;
   const ev = EVENTS.find(([id, when]) => !s.done[`${id}@${s.week}`] && when(s));
-  if (ev) { s.phase = 'event'; s.pending = ev[0]; }
+  return ev ? ['event', ev[0]] : ['plan', null];
 }
 
 function spend(s, amount, flowKey) {
@@ -205,10 +208,10 @@ function startOffice(s) { buyEquipment(s, 'flask'); s.office = { from: s.week };
 
 function answer(s, option) {
   const id = s.pending;
-  if (s.phase !== 'event' || !OPTIONS[id].includes(option)) fail('option');
+  if (!eventOptions(id).includes(option)) fail('option');
   const due = payment(s);
   const allowed = {
-    payment: { pay: s.cash >= due?.amount, borrow: canBorrow(s), defer: !due?.deferred, short: s.cash < due?.amount },
+    payment: { pay: s.cash >= due?.amount, borrow: canBorrow(s), short: s.cash < due?.amount },
     pot: { buy: s.cash >= P.pot.cost && s.pots < P.pot.max }, office: { flask: s.cash >= P.flask.cost, trial: s.cash >= P.office.trialCost },
     office2: { flask: s.cash >= P.flask.cost, trial: s.cash >= P.office.trialCost }, officeResult: { flask: s.cash >= P.flask.cost },
     school: { full: s.cash >= P.school.inspection, small: s.cash >= P.school.inspection },
@@ -221,18 +224,22 @@ function answer(s, option) {
   const r = rng(s.seed, 'answer', id, s.week);
   const out = { event: id, option };
   switch (id) {
-    case 'payment':
+    case 'payment': {
+      const phase = due?.deferred ? 'deferred' : due?.status;
+      const next = PAYMENT_TRANSITIONS[phase]?.[option];
+      if (!next) fail('option');
       if (option === 'borrow') borrow(s);
-      if (option === 'pay' || option === 'borrow') {
-        draw(s, due.amount); due.status = 'paid'; due.paid = s.week;
+      if (next === 'paid') {
+        draw(s, due.amount); due.status = next; due.paid = s.week;
         thread(s, due.due === due.week ? 'paymentPaid' : 'paymentLate', { amount: due.amount, from: due.week });
-      } else if (option === 'defer') {
+      } else if (next === 'deferred') {
         draw(s, P.lateFee); due.deferred = true; due.due = s.week + 2; out.due = due.due;
       } else {
-        const part = s.cash; draw(s, part); due.status = 'missed'; due.paidPart = part; out.part = part;
+        const part = s.cash; draw(s, part); due.status = next; due.paidPart = part; out.part = part;
         thread(s, 'paymentMissed', { amount: due.amount - part, from: due.week });
       }
       break;
+    }
     case 'pot': if (option === 'buy') buyEquipment(s, 'pot'); break;
     case 'neema': if (option === 'yes') s.customers.neema = { credit: true, from: s.week }; break;
     case 'notebook': if (option === 'start') { s.notebook = true; s.notebookFrom = s.week; } break;
@@ -275,7 +282,6 @@ function answer(s, option) {
       break;
   }
   s.done[`${id}@${s.week}`] = option; s.done[id] = option;
-  arrive(s);
   return out;
 }
 
@@ -470,7 +476,6 @@ function trade(s) {
   s.history.push(res);
   s.lastCash = s.cash; s.flow = {}; s.pnl = {}; s.hours = 0; s.chased = [];
   s.week++;
-  if ((s.week - 1) % 4 === 0) { s.phase = 'review'; s.pending = null; } else arrive(s);
   return res;
 }
 
@@ -515,13 +520,39 @@ export function causes(history) {
 
 // ---- dispatcher -------------------------------------------------------------
 
+const OPERATING = ['plan', 'event'];
+const OPEN = [...OPERATING, 'review'];
+const ALL_PHASES = [...OPEN, 'closed'];
+// Each action names its source phases and, when it leaves them, its destination.
+const ACTIONS = {
+  plan: { from: OPERATING },
+  run: { from: ['plan'], to: s => (s.week - 1) % 4 === 0 ? ['review', null] : arrive(s) },
+  answer: { from: ['event'], to: arrive, error: 'option' },
+  buyPot: { from: OPERATING },
+  sellPot: { from: OPERATING },
+  borrow: { from: OPERATING },
+  trainHelper: { from: OPERATING },
+  endHelper: { from: OPERATING },
+  repay: { from: OPERATING },
+  chase: { from: OPERATING },
+  credit: { from: OPERATING },
+  notebook: { from: OPERATING },
+  why: { from: OPEN, error: 'why' },
+  help: { from: ALL_PHASES },
+  goal: { from: ALL_PHASES },
+  review: { from: ['review'], to: arrive },
+  close: { from: OPEN, to: () => ['closed', null] },
+};
+
 export function step(state, action) {
+  const type = action?.type;
+  if (typeof type !== 'string' || !Object.hasOwn(ACTIONS, type)) fail('action');
+  const rule = ACTIONS[type];
+  if (!rule.from.includes(state.phase)) fail(rule.error || 'phase');
   const s = structuredClone(state);
-  const need = phase => { if (s.phase !== phase && !(phase === 'plan' && s.phase === 'event' && action.type !== 'run')) fail('phase'); };
   let result = {};
-  switch (action?.type) {
+  switch (type) {
     case 'plan': {
-      need('plan');
       const next = { ...s.plan, ...action.patch };
       for (const [k, [lo, hi]] of Object.entries(PLAN_LIMITS)) if (!Number.isSafeInteger(next[k]) || next[k] < lo || next[k] > hi) fail('plan');
       if (next.household % 100 || !STEPS.includes(next.price) || !['cash', 'credit'].includes(next.pay) ||
@@ -529,11 +560,10 @@ export function step(state, action) {
       s.plan = next; result = { plan: next };
       break;
     }
-    case 'run': need('plan'); result = trade(s); break;
+    case 'run': result = trade(s); break;
     case 'answer': result = answer(s, action.option); break;
-    case 'buyPot': need('plan'); if (s.pots >= P.pot.max || s.cash < P.pot.cost) fail('pot'); buyEquipment(s, 'pot'); break;
+    case 'buyPot': if (s.pots >= P.pot.max || s.cash < P.pot.cost) fail('pot'); buyEquipment(s, 'pot'); break;
     case 'sellPot': {
-      need('plan');
       const i = s.equipment.findLastIndex(e => e.kind === 'pot');
       if (i < 0) fail('pot');
       const [pot] = s.equipment.splice(i, 1); s.pots--;
@@ -542,12 +572,11 @@ export function step(state, action) {
       result = { loss };
       break;
     }
-    case 'borrow': need('plan'); borrow(s); break;
-    case 'trainHelper': need('plan'); if (!s.helper || s.helper.trained) fail('helper'); cost(s, P.training, 'other'); s.helper.trained = true; s.helper.training = true; break;
-    case 'endHelper': need('plan'); if (!s.helper) fail('helper'); s.helper = null; break;
-    case 'repay': need('plan'); if (!s.loan || s.cash < s.loan.balance) fail('repay'); spend(s, s.loan.balance, 'principal'); s.loan = null; if (!s.payables.some(x => x.who === 'lender')) thread(s, 'loanRepaid'); break;
+    case 'borrow': borrow(s); break;
+    case 'trainHelper': if (!s.helper || s.helper.trained) fail('helper'); cost(s, P.training, 'other'); s.helper.trained = true; s.helper.training = true; break;
+    case 'endHelper': if (!s.helper) fail('helper'); s.helper = null; break;
+    case 'repay': if (!s.loan || s.cash < s.loan.balance) fail('repay'); spend(s, s.loan.balance, 'principal'); s.loan = null; if (!s.payables.some(x => x.who === 'lender')) thread(s, 'loanRepaid'); break;
     case 'chase': {
-      need('plan');
       // Only invoices already due: asking early does not shorten agreed payment terms.
       const mine = s.receivables.filter(x => x.who === action.who && x.due <= s.week);
       if (!mine.length || s.chased.includes(action.who)) fail('chase');
@@ -558,21 +587,20 @@ export function step(state, action) {
       result = { who: action.who, paid, amount: paid ? sum(mine.map(x => x.amount)) : 0 };
       break;
     }
-    case 'credit': need('plan'); if (!s.customers[action.who]) fail('who'); s.customers[action.who].credit = !!action.on; break;
-    case 'notebook': need('plan'); s.notebook = !!action.on; if (s.notebook) s.notebookFrom = s.week; break;
+    case 'credit': if (!s.customers[action.who]) fail('who'); s.customers[action.who].credit = !!action.on; break;
+    case 'notebook': s.notebook = !!action.on; if (s.notebook) s.notebookFrom = s.week; break;
     case 'why': {
       const c = causes(s.history).find(x => x.kind === action.kind);
-      if (s.phase === 'closed' || !c?.ask || s.whys?.some(w => w.week === c.week && w.kind === c.kind) || ![...WHY[c.kind], 'unsure'].includes(action.pick)) fail('why');
+      if (!c?.ask || s.whys?.some(w => w.week === c.week && w.kind === c.kind) || ![...WHY[c.kind], 'unsure'].includes(action.pick)) fail('why');
       result = { week: c.week, kind: c.kind, key: c.key, pick: action.pick, matched: action.pick === c.key };
       (s.whys ||= []).push(result); // Absent from older records, so they still replay exactly.
       break;
     }
     case 'help': result = { limit: limit(s.history.at(-1)), week: s.week }; s.help.push(s.week); break;
     case 'goal': if (!['income', 'customers', 'away'].includes(action.goal) || s.week < 5) fail('goal'); s.goal = action.goal; s.goals.push({ week: s.week, goal: action.goal }); break;
-    case 'review': need('review'); if (s.week > WEEKS && !s.finished) { s.finished = true; } arrive(s); break;
-    case 'close': if (s.phase === 'closed') fail('phase'); s.phase = 'closed'; s.pending = null; break;
-    default: fail('action');
+    case 'review': if (s.week > WEEKS && !s.finished) s.finished = true; break;
   }
+  if (rule.to) [s.phase, s.pending] = rule.to(s);
   return { state: s, result };
 }
 

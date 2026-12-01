@@ -22,7 +22,15 @@ const choose = { pot: 'buy', neema: 'yes', notebook: 'start', office: 'trial', o
 try {
  for (const lang of ['en', 'sw']) {
   const ctx = await app.browser.newContext({ viewport: { width: 320, height: 740 }, reducedMotion: 'reduce', acceptDownloads: true });
-  await ctx.addInitScript(() => { if (!localStorage.getItem('earlier-test')) { localStorage.setItem('business-simulator:asha-intro:v3', 'old-record-exact-bytes'); localStorage.setItem('earlier-test', '1'); } });
+  await ctx.addInitScript(() => {
+   const random = crypto.getRandomValues.bind(crypto);
+   // This season covers the opening explanation and a repeated topic that asks first.
+   crypto.getRandomValues = array => array instanceof Uint32Array && array.length === 1 ? (array.fill(1)) : random(array);
+   if (!localStorage.getItem('earlier-test')) {
+    localStorage.setItem('business-simulator:asha-intro:v3', 'old-record-exact-bytes');
+    localStorage.setItem('earlier-test', '1');
+   }
+  });
   const page = await ctx.newPage(), errors = [];
   page.on('pageerror', e => errors.push(e.message));
   await page.goto(app.url); await page.locator('[data-action=run]').waitFor();
@@ -202,7 +210,19 @@ try {
  const a = await ctx.newPage(); await a.goto(app.url); await a.locator('[data-action=run]').waitFor();
  await a.locator('#guide-close').click();
  const b = await ctx.newPage(); await b.goto(app.url); await b.locator('[data-action=run]').waitFor();
- await clickSaved(a, a.locator('[data-action=run]')); assert(await a.locator('#scene').evaluate(el => el.classList.contains('playing')));
+ const starting = await record(a);
+ const accept = dialog => dialog.accept();
+ a.on('dialog', accept);
+ await a.evaluate(() => {
+  document.querySelector('[data-action=run]').click();
+  document.querySelector('#runs [data-action=new]').click();
+ });
+ await a.locator('#scene.playing').waitFor();
+ a.off('dialog', accept);
+ const traded = await record(a);
+ assert.equal(traded.id, starting.id, 'A trade owns its attempt until the save completes');
+ assert.equal(traded.rev, starting.rev + 1);
+ assert.equal(await a.evaluate(async () => (await (await import('./js/seasonstore.js')).list()).length), 1);
  assert(await a.locator('.fx.coin').count() > 0);
  const motionRecord = await record(a);
  await a.locator('#lang').click();
@@ -237,6 +257,15 @@ try {
  // A malformed local record is preserved for download, not replaced by a fresh run.
  const corrupt = await a.evaluate(async () => { const store = await import('./js/seasonstore.js'); const r = await store.active(); r.state.cash++; await store.save(r, r.rev); return store.active(); });
  await a.reload(); await a.locator('#main [data-action=export]').waitFor(); assert.deepEqual(await record(a), corrupt);
+ const missingState = await a.evaluate(async () => {
+  const store = await import('./js/seasonstore.js');
+  const r = await store.active();
+  delete r.state;
+  await store.save(r, r.rev);
+  return store.active();
+ });
+ await a.reload(); await a.locator('#main [data-action=export]').waitFor();
+ assert.deepEqual(await record(a), missingState);
  await ctx.close();
  // Upgrade from an earlier-game cache while opening the new entry. Keep downloaded chapters.
  const upgrade = await app.browser.newContext();

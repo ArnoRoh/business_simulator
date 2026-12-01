@@ -238,6 +238,10 @@ down first — read [`docs/agent-orchestration.md`](./docs/agent-orchestration.m
 this has been tried twice, once badly, and the failure mode is a seam nobody owns. Contracts
 live in `memory/contracts/`, not in `/tmp`.
 
+**Game-like UI in build discussions.** When a proposal concerns a gamified learner interface, a playable simulation, or game mechanics, use the installed Game Studio skills during the design discussion without waiting for the owner to name them. Use `game-ui-frontend` for game-like interface choices and `web-game-foundations` when the play loop or architecture needs work. Keep this project's existing stack unless the owner chooses a change. An incidental game reference does not trigger a redesign.
+
+**Browser playtests with Game Studio.** When work changes the learner game flow, interface, or assets, use the installed OpenAI Game Studio `game-playtest` skill when available. Play the current browser build and capture screenshots and reproducible defects. Check a 320px phone viewport, English and Kiswahili, offline reload, saved-run recovery, and the main trading loop. Run the existing model and browser checks too. Keep this project's current stack and data rules; a plugin playtest does not establish learner comprehension, local commercial accuracy, or programme acceptance. Record any browser-tool gap instead of claiming a playthrough.
+
 ## 7. Decisions and ADRs
 
 Anything expensive to reverse gets an ADR in `docs/adr/`:

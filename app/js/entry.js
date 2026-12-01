@@ -4,7 +4,7 @@ import { setCurrency, money } from './format.js';
 
 const KEY = 'business-simulator:asha-intro:v3';
 const $ = id => document.getElementById(id);
-let game, run, saved = true, blocked = false, rawSave = '', offline = false, conflict = false;
+let game, run, saveState = 'saved', rawSave = '', offline = false;
 const practiceURL = location.protocol === 'file:' ? 'https://arnoroh.github.io/business_simulator/practice.html' : './practice.html';
 const node = (tag, className, text) => {
   const el = document.createElement(tag);
@@ -22,18 +22,19 @@ function download(value, name = 'MV-BS-INTRO-record.json') {
   setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
 function save() {
-  if (blocked) return;
+  if (saveState === 'invalid') return;
   try {
-    if ((localStorage.getItem(KEY) || '') !== rawSave) { conflict = true; saved = false; status(); return; }
-    const next = JSON.stringify(run);
-    localStorage.setItem(KEY, next); rawSave = next; saved = true;
-  }
-  catch { saved = false; }
+    if ((localStorage.getItem(KEY) || '') !== rawSave) saveState = 'conflict';
+    else {
+      const next = JSON.stringify(run);
+      localStorage.setItem(KEY, next); rawSave = next; saveState = 'saved';
+    }
+  } catch { if (saveState !== 'conflict') saveState = 'failed'; }
   status();
 }
 function status() {
-  $('save-status').textContent = t(conflict ? 'conflict' : saved ? 'saved' : 'failed');
-  $('retry').hidden = saved || blocked || conflict; $('retry').textContent = t('retry');
+  $('save-status').textContent = t(saveState);
+  $('retry').hidden = saveState !== 'failed'; $('retry').textContent = t('retry');
   $('offline-status').textContent = t(offline ? 'offline' : 'online');
 }
 function commit(option) {
@@ -42,11 +43,11 @@ function commit(option) {
 function restart() {
   if (!confirm(t('confirm'))) return;
   // Preserve old bytes even when replacing a save we cannot understand.
-  if (blocked) {
+  if (saveState === 'invalid') {
     try { localStorage.setItem(KEY + ':unreadable', rawSave); }
     catch { download(rawSave, 'MV-BS-INTRO-unreadable.json'); return; }
   }
-  blocked = false; conflict = false; run = startRun(game); save(); render(true);
+  saveState = 'saved'; run = startRun(game); save(); render(true);
 }
 function row(list, label, amount) {
   const line = node('div', 'money-row'); line.append(node('dt', '', label), node('dd', '', money(amount))); list.append(line);
@@ -94,9 +95,9 @@ function chrome() {
 function render(focus = false) {
   chrome();
   const card = $('card'); card.replaceChildren(); $('mini').replaceChildren();
-  if (blocked) {
+  if (saveState === 'invalid') {
     card.append(node('p', 'body', t('invalid')), button(t('raw'), () => download(rawSave)), button(t('replay'), restart, 'ghost'));
-    $('save-status').textContent = t('invalid'); return;
+    return;
   }
   if (run.phase === 'complete') {
     card.append(node('h1', 'title', t('done')), node('p', 'body', t('limit')));
@@ -214,10 +215,10 @@ async function init() {
     if (rawSave) {
       const parsed = JSON.parse(rawSave);
       if (validRun(parsed)) run = parsed;
-      else blocked = true;
+      else saveState = 'invalid';
     }
     previous = localStorage.getItem('asha-stall-v2') || '';
-  } catch { if (rawSave) blocked = true; else saved = false; }
+  } catch { saveState = rawSave ? 'invalid' : 'failed'; }
   setCurrency(run.scenario.currency);
   loadStrings(run.scenario.ui);
   $('lang-btn').onclick = () => {
@@ -225,10 +226,10 @@ async function init() {
     try { localStorage.setItem('asha-language', getLanguage()); } catch { /* Language still works without storage. */ }
     render();
   };
-  $('download').onclick = () => download(blocked ? rawSave : run);
+  $('download').onclick = () => download(saveState === 'invalid' ? rawSave : run);
   $('retry').onclick = save;
   const isNew = !rawSave;
-  if (!blocked) save();
+  save();
   render();
   if (previous) {
     $('old-download').hidden = false;
