@@ -58,6 +58,10 @@ jobs:
           npx playwright install --with-deps chromium
       - name: Verify before publishing
         run: |
+          node scripts/bell-run/check-model.mjs
+          node scripts/bell-run/check-hosted.mjs
+          node scripts/bell-run/build.mjs
+          node scripts/bell-run/check-browser.mjs app/bell-run/bell-run.html "$RUNNER_TEMP/bell-run-screens"
           node scripts/test-season.mjs
           node scripts/test-season-browser.mjs
           node scripts/test-asha-entry.mjs
@@ -93,6 +97,7 @@ jobs:
           # once — a deployed CSS fix never reached any returning learner.
           sed -i "s/const CACHE = '[^']*'/const CACHE = 'business-simulator-${GITHUB_SHA::8}'/" app/sw.js
           grep "const CACHE" app/sw.js
+          sed -i "s/const cacheName = prefix + '[^']*'/const cacheName = prefix + '${GITHUB_SHA::8}'/" app/bell-run/sw.js
 
       # Rebuild the single-file version from the sources being deployed, so it can never
       # ship stale. It went a whole chapter stale once (between sessions 008 and 011) and

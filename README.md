@@ -3,6 +3,10 @@
 A browser-based business simulation for entrepreneurs in the Global South, starting in
 East Africa.
 
+[Play Bell Run](https://arnoroh.github.io/business_simulator/bell-run/) · [Download the offline game](https://arnoroh.github.io/business_simulator/bell-run/bell-run.html)
+
+Run a mandazi stall for six mornings. Take the whole route or pass the last three mornings to a friend. Available in English and Kiswahili.
+
 It does two things at once: it **teaches** business skills through consequence rather
 than instruction, and it **observes** what a learner actually does — producing a
 behavioural record intended as a cheap first stage of an execution test for grant
