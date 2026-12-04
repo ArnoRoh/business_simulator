@@ -6958,9 +6958,13 @@ function newSession() {
   };
 }
 
+let latestSave;
 function persist() {
-  return store.save(session, carry).then(ok => {
-    if (dom.status) {
+  const saving = store.save(session, carry);
+  latestSave = saving;
+  if (dom.status) dom.status.textContent = '';
+  return saving.then(ok => {
+    if (saving === latestSave && dom.status) {
       dom.status.textContent = t(ok && !store.storageError ? 'save.ok' : 'save.failed');
       dom.status.classList.toggle('save-failed', !ok || Boolean(store.storageError));
     }
