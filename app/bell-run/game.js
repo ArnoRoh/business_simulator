@@ -1,7 +1,11 @@
+import { drawMarket } from './market-scene.js';
+import { mountMarket } from './market.js';
+import { marketWords } from './market-words.js';
+import { replayMarket } from './market-model.js';
 import { DAYS, COST, CUP, GRANT, closingBooks, turningPoint, ROUTES, offer, dispatch, replay, HOME, homeCoins, reachable, ticket, readTicket, keyMove } from './model.js';
 import { words } from './words.js';
 
-const art = { stall: './stall.webp', ride: './ride.webp', tray: './tray.webp', rider: './rider.webp', quiet: './quiet.webp', payday: './payday.webp' };
+const art = { stall: './stall.webp', ride: './ride.webp', tray: './tray.webp', payday: './payday.webp' };
 const root = document.querySelector('#game');
 const sheet = document.querySelector('#sheet');
 const prefix = 'mv-bell-run-v3:';
@@ -40,7 +44,7 @@ function bell(double = false) {
 }
 let lang = get('lang') === 'sw' ? 'sw' : 'en';
 function t(key, vars = {}) {
-  const text = words[key][lang === 'sw' ? 1 : 0].replace(/\{(\w+)\}/g, (_, name) => String(vars[name]));
+  const text = (marketWords[key] || words[key])[lang === 'sw' ? 1 : 0].replace(/\{(\w+)\}/g, (_, name) => String(vars[name]));
   return lang === 'en' ? text.replace(/\b1 ((?:extra )?)(trays|coins)\b/g, (_, extra, noun) => '1 ' + extra + noun.slice(0, -1)) : text;
 }
 function scopeInfo(id) {
@@ -130,18 +134,30 @@ function track() {
       (i < state.moves.length ? 'fill' : i === state.moves.length ? 'now' : '') + (i === 3 ? ' payday-stop' : '') + '">' +
       (state.days[i]?.spent === 0 ? '❄' : state.moves[i] ?? (i === state.moves.length ? '●' : '·')) + '</span>').join('') + '</div>';
 }
+let stopDelivery;
+let deliveryView;
+function drawDelivery(ride) {
+  stopDelivery?.();
+  const end = state.moves.length === DAYS;
+  deliveryView = {
+    day: 1, who: state.moves.length % 3, ride, arrive: !end, done: end,
+    order: !end, pot: ROUTES[info.route].choice === 'pot',
+    flour: !end && offer(state).capacity, batch: selected || 0,
+    welcome: state.moves.length === 0, won: Boolean(root.querySelector('.champion')),
+    cold: !end && offer(state).capacity === 0,
+  };
+  stopDelivery = drawMarket(root.querySelector('.scene canvas'), deliveryView);
+}
 function scene() {
   const end = state.moves.length === DAYS;
   const last = state.days.at(-1);
-  const sceneArt = end ? (state.delivered ? art.ride : art.stall) :
-    !offer(state).capacity ? art.quiet : last?.paidNext ? art.payday : art.stall;
   const round = ROUTES[info.route].round;
   const won = end && round && !info.start && homeCoins(state) === HOME &&
     state.delivered === Math.max(...['float', 'pot'].map(choice => reachable(replay(CUP[round][choice], ''))));
   const canPass = state.moves.length === 3 && !info.start && !info.other;
   const sceneAction = canPass ? button('handoff', t('invite') + ' →', 'pass-flag') :
     '<span class="load-count" aria-label="' + t('packed', { n: state.delivered }) + '"><img src="' + art.tray + '" alt=""> × ' + state.delivered + '</span>';
-  return '<section class="scene"><img src="' + sceneArt + '" alt="">' +
+  return '<section class="scene"><canvas aria-hidden="true"></canvas>' +
     '<div class="scene-top"><span class="pill">' + (end ? t('complete') : t('morning', { n: state.moves.length + 1 })) +
     '</span><span class="pill coin"><i aria-hidden="true"></i>' + t('tin', { n: end ? last.close : state.cash }) + '</span></div>' +
     (!end ? '<span class="speech">' + (last?.paidNext ? t('payday', { n: last.paidNext }) : t('wanted', { n: offer(state).school })) + '</span>' : '') +
@@ -338,17 +354,19 @@ function result() {
     t('tin', { n: last.owed }) + '</b></div></div>' + standings() +
     button('next', t('next', { name: t('route' + (info.route === 'A' ? 'B' : 'A')) }), 'link');
 }
-function render() {
+function render(ride = false) {
   document.documentElement.lang = lang;
   document.title = t('title');
+  if (unmountWeek) return;
   root.innerHTML = '<header><div class="brand"><b aria-hidden="true">↗</b>' + t('title') + '</div>' +
     '<div class="top-tools"><button class="audio-toggle" data-action="sound" aria-pressed="' + sound +
     '" aria-label="' + t('sound') + '" title="' + t(sound ? 'mute' : 'unmute') + '">' +
     (sound ? '♫' : '♪') + '</button>' + button('lang', t('language'), 'link') + '</div></header><main class="layout">' + scene() +
     '<div class="controls">' + (storageFailed || message ? '<p class="notice" role="status">' + t(message || 'storage') + '</p>' : '') +
     (state.moves.length === DAYS ? result() : live()) + '</div></main><footer>' +
-    button('how', t('how'), 'link') + button('enter', t('ticketEntry'), 'link') +
+    button('market', t('market'), 'link') + button('how', t('how'), 'link') + button('enter', t('ticketEntry'), 'link') +
     (id.length > 1 ? button('home', t('soloBack'), 'link') : '') + '</footer><p class="note sample">' + t('sampleDetail') + '</p><div id="offline-status" class="note sample" role="status"></div>';
+  drawDelivery(ride);
   showOfflineStatus();
 }
 function closeSheet() { if (sheet.open) sheet.close(); }
@@ -488,18 +506,19 @@ function sharePanel(rescue = false) {
   postcard(outgoing).then(canvas => { canvas.setAttribute('aria-hidden', 'true'); preview.append(canvas); }).catch(() => {});
 }
 // Export a blank game shell. Only the chosen ticket enters the new file.
-function playableInvite() {
+function playableInvite(code = outgoing) {
   const doc = document.implementation.createHTMLDocument(t('title'));
   for (const element of document.head.querySelectorAll('meta,style')) doc.head.append(element.cloneNode(true));
   doc.documentElement.lang = lang;
-  doc.body.dataset.ticket = outgoing;
+  doc.body.dataset.ticket = code;
   doc.body.dataset.lang = lang;
   doc.body.innerHTML = '<div id="game"></div><dialog id="sheet" aria-labelledby="sheet-title"></dialog>';
   doc.body.append(document.querySelector('#embedded-game').cloneNode(true));
-  saveBlob(new Blob(['<!doctype html>\n', doc.documentElement.outerHTML], { type: 'text/html;charset=utf-8' }), outgoing + '.html');
+  saveBlob(new Blob(['<!doctype html>\n', doc.documentElement.outerHTML], { type: 'text/html;charset=utf-8' }), code + '.html');
 }
 async function handle(action) {
-  if (action === 'lang') { lang = lang === 'en' ? 'sw' : 'en'; put('lang', lang); render(); }
+  if (action === 'market') showGame('market');
+  else if (action === 'lang') { lang = lang === 'en' ? 'sw' : 'en'; put('lang', lang); render(); }
   else if (action === 'cache') prepareOffline();
   else if (action === 'sound') {
     sound = !sound; put('sound', sound ? 'on' : 'off'); bell(); render();
@@ -556,12 +575,8 @@ async function handle(action) {
     const sent = selected;
     state = dispatch(state, selected);
     while (waiting && state.moves.length < DAYS && !offer(state).capacity) state = dispatch(state, 0);
-    save(); selected = defaultLoad(); message = ''; render();
-    if (sent) {
-      bell(Boolean(state.days.at(-1).paidNext));
-      const rider = new Image(); rider.src = art.rider; rider.alt = ''; rider.className = 'departure';
-      root.querySelector('.scene').append(rider); rider.addEventListener('animationend', () => rider.remove(), { once: true });
-    }
+    save(); selected = defaultLoad(); message = ''; render(Boolean(sent));
+    if (sent) bell(Boolean(state.days.at(-1).paidNext));
     const card = root.querySelector('.controls h1');
     card.tabIndex = -1; card.focus({ preventScroll: true }); card.classList.add('arrive');
   }
@@ -595,6 +610,8 @@ document.addEventListener('click', event => {
   if (el.hasAttribute('data-pick')) {
     const old = selected;
     selected = Number(el.dataset.pick);
+    deliveryView.batch = selected;
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) drawDelivery(false);
     const cargo = root.querySelector('.cargo');
     cargo.innerHTML = Array.from({ length: selected }, () => '<img src="' + art.tray + '" alt="">').join('');
     if (selected > (old || 0)) cargo.lastElementChild?.classList.add('loading-tray');
@@ -607,9 +624,23 @@ document.addEventListener('click', event => {
 document.addEventListener('submit', event => {
   if (event.target.id !== 'ticket-form') return;
   event.preventDefault();
+  const challenge = sheet.querySelector('#code').value.match(/\bMW1-([0-9a-z]{21})\b/i);
+  if (challenge) {
+    try {
+      const code = challenge[1].toLowerCase();
+      if (replayMarket(code).day === 8) {
+        history.replaceState(null, '', '#MW1-' + code);
+        showGame('MW1-' + code);
+        return;
+      }
+    } catch { enterTicket(true); return; }
+  }
   const matches = sheet.querySelector('#code').value.toUpperCase().match(/\bBR[34]-[A-F]-[HRT]-[0-9A-Z]{4}\b/g) || [];
   const codes = [...new Set(matches)];
-  if (codes.length === 1) inspect(codes[0]); else enterTicket(true);
+  if (codes.length !== 1) { enterTicket(true); return; }
+  try { readTicket(codes[0]); } catch { enterTicket(true); return; }
+  if (unmountWeek) showGame('ride');
+  inspect(codes[0]);
 });
 function openLink(value) {
   if (value === 'cup') {
@@ -618,9 +649,53 @@ function openLink(value) {
     history.replaceState(null, '', location.href.split('#')[0]);
   } else if (value) inspect(value);
 }
-window.addEventListener('hashchange', () => openLink(location.hash.slice(1)));
+let unmountWeek;
+function showGame(entry) {
+  closeSheet();
+  stopDelivery?.();
+  unmountWeek?.();
+  unmountWeek = null;
+  let challenge = '';
+  if (entry?.startsWith('MW1-')) {
+    try {
+      challenge = entry.slice(4);
+      if (replayMarket(challenge).day !== 8) throw new Error('incomplete');
+    } catch { challenge = ''; }
+  }
+  const week = entry === 'market' || challenge || (!entry && get('mode') !== 'ride' && (get('mode') === 'market' || !saved));
+  root.classList.toggle('market-mode', Boolean(week));
+  document.body.classList.toggle('in-market', Boolean(week));
+  document.documentElement.lang = lang;
+  document.title = t('title');
+  if (week) {
+    put('mode', 'market');
+    unmountWeek = mountMarket(root, {
+      t, get, put, prefix, playableInvite, dialog: modal, close: closeSheet, bell, season: seasonInvite, status: showOfflineStatus,
+      failed: () => storageFailed, sound: () => sound,
+      toggleSound() { sound = !sound; put('sound', sound ? 'on' : 'off'); bell(); },
+      language() {
+        lang = lang === 'en' ? 'sw' : 'en';
+        put('lang', lang); document.documentElement.lang = lang; document.title = t('title');
+      },
+      classic(name) {
+        if (name === 'enter') enterTicket();
+        else showGame(name === 'solo' ? 'market' : name);
+      },
+    }, challenge);
+  } else {
+    put('mode', 'ride');
+    load();
+    render();
+    if (entry && entry !== id && entry !== 'ride') openLink(entry);
+  }
+  if (entry && ['market','ride','cup'].includes(entry) && location.hash) {
+    history.replaceState(null, '', location.href.split('#')[0]);
+  }
+  window.scrollTo(0, 0);
+}
+window.addEventListener('hashchange', () => showGame(location.hash.slice(1)));
 window.addEventListener('storage', event => {
-  if (event.key === prefix + 'run:' + id && (get('run:' + id) || '') !== saved) {
+  if (!unmountWeek && event.key === prefix + 'run:' + id && (get('run:' + id) || '') !== saved) {
     load(); message = 'otherTab'; closeSheet(); render();
   }
 });
@@ -629,9 +704,7 @@ if (!get('lang')) {
   const preferred = document.body.dataset.lang || navigator.language;
   if (/^sw(?:-|$)/i.test(preferred)) lang = 'sw';
 }
-render();
-const entry = location.hash.slice(1) || document.body.dataset.ticket;
-if (entry && entry !== id) openLink(entry);
+showGame(location.hash.slice(1) || document.body.dataset.ticket);
 
 function showOfflineStatus() {
   const box = document.querySelector('#offline-status');

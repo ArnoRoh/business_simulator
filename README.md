@@ -5,9 +5,17 @@ East Africa.
 
 [Play Bell Run](https://arnoroh.github.io/business_simulator/bell-run/) · [Download the offline game](https://arnoroh.github.io/business_simulator/bell-run/bell-run.html)
 
-Run a mandazi stall for six mornings. Take the whole route or pass the last three mornings to a friend. Available in English and Kiswahili.
+Start [Market Week](https://arnoroh.github.io/business_simulator/bell-run/#market) with one customer.
+Cook two mandazi, then run the stall for seven days. Buy flour, choose a price,
+pay for posters and decide which orders can wait for payment. Take three game
+coins home each day and try to finish with 36. Retry a day or send a friend
+the same week. Play in English or Kiswahili. The [design notes](./docs/adr/0019-animated-market-week.md)
+explain the sample rules and their limits.
 
-In the School Cup trial, spend a simulated grant on a bigger pot or keep the cash
+Use the menu to switch to [school deliveries](https://arnoroh.github.io/business_simulator/bell-run/#ride).
+Play all six mornings or pass the last three to a friend.
+
+In the [School Cup](https://arnoroh.github.io/business_simulator/bell-run/#cup) trial, spend a simulated grant on a bigger pot or keep the cash
 for tomorrow’s ingredients. Challenge a friend to make the same decision. Compare
 how the choice works when the stall has more cash.
 
@@ -22,10 +30,9 @@ to review. Programme intake for that record still needs approval.
 
 ## Play the game
 
-The [public site](https://arnoroh.github.io/business_simulator/) still runs the earlier
-release until a separate deployment. This branch does not change that site.
+The [public site root](https://arnoroh.github.io/business_simulator/) opens the 24-week solo season.
 
-For the new game, serve `app/` locally or open
+For the season, serve `app/` locally or open
 [the new offline file](./app/season-standalone.html) directly. Start trading with the
 ready plan; change it when needed. Cash, profit and sales stay visible. Short animations
 show cash sales, credit deliveries, customers leaving and waste. There is no timer or

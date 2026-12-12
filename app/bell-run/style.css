@@ -110,9 +110,6 @@ form > * { margin-top: 8px; }
 .primary { display: flex; align-items: center; justify-content: center; gap: 10px; }
 .primary:after { content: '→'; font-weight: 900; }
 .terms { text-align: center; }
-.scene img.departure { position: absolute; z-index: 3; width: 85px; height: auto; object-fit: contain; bottom: 3%; left: -90px; animation: deliver .95s cubic-bezier(.27,.55,.72,.95) forwards; pointer-events: none; }
-@keyframes deliver { 0% { left: -90px; transform: translateY(0); } 53% { transform: translateY(-4px); } 100% { left: 102%; transform: translateY(0); } }
-@media (prefers-reduced-motion: reduce) { .scene img.departure { display: none; } }
 .forecast > .terms { min-height: 1.35em; }
 html[lang=sw] .brand { font-size: 1.1rem; }
 html[lang=sw] .scene-top .pill { font-size: .73rem; }
@@ -184,3 +181,133 @@ dialog a.primary { text-decoration: none; font-weight: bold; }
 .books td { text-align: right; font-variant-numeric: tabular-nums; }
 .books .total { background: #e4f4eb; }
 .books p { padding: 8px 0; }
+
+/* The trading week uses an animated stage with a fixed, touch-sized action area. */
+.in-market {
+  background: radial-gradient(ellipse at 42% 0%, #fff8cc, transparent 55%), #bde1d6;
+  color: #233f44;
+  font-family: "Trebuchet MS", system-ui, sans-serif;
+}
+#game.market-mode { max-width: 1150px; padding: 0 16px 16px; }
+.market-mode > header, .market-mode > footer { min-height: 60px; padding: 4px; }
+.market-mode > header > div, .market-logo, .week-hud, .week-stock, .week-stock span,
+.cash-pill, .week-goal, .week-go, .plan-title { display: flex; align-items: center; gap: 7px; }
+.market-logo { font-weight: 1000; font-size: clamp(20px, 3vw, 29px); letter-spacing: -.055em; color: #124e48; }
+.goods { display: inline-block; flex: none; width: 38px; height: 38px; background: url('./goods.webp') 0 0 / 300% 300% no-repeat; }
+.goods-1 { background-position: 50% 0; }
+.goods-2 { background-position: 100% 0; }
+.goods-3 { background-position: 0 50%; }
+.goods-4 { background-position: 50% 50%; }
+.goods-5 { background-position: 100% 50%; }
+.goods-6 { background-position: 0 100%; }
+.goods-7 { background-position: 50% 100%; }
+.goods-8 { background-position: 100% 100%; }
+.week-plain, .menu-round { padding: 5px 10px; background: transparent; color: #11594f; font-size: .88rem; font-weight: 800; border-radius: 12px; }
+.week-plain:hover, .menu-round:hover { background: #fff9; }
+.menu-round { background: #fffbef; border: 1px solid #fff; box-shadow: 0 3px #29483324; font-size: 19px; min-width: 44px; }
+.week-world { display: grid; background: #fffdf3; border-radius: 26px; border: 3px solid #fffcf0; box-shadow: 0 6px 0 #70988d55, 0 18px 35px #0e493b1e; overflow: hidden; }
+.week-stage { min-width: 0; background: #fff0c7; display: flex; flex-direction: column; }
+.streetscape { position: relative; background: #91dfe4; overflow: hidden; }
+.streetscape canvas { display: block; width: 100%; aspect-ratio: 8/5; }
+.week-hud { position: absolute; inset: 3% 3% auto; justify-content: space-between; }
+.week-hud > b, .cash-pill { font-size: clamp(.85rem, 1.65vw, 1.04rem); font-weight: 850; padding: 7px 13px; border-radius: 24px; box-shadow: 0 3px 0 #45291836; }
+.week-hud > b { background: #103f40f2; color: white; }
+.cash-pill { background: #fff8d8; color: #572d0e; padding: 3px 13px 3px 6px; min-height: 40px; }
+.cash-pill .goods { width: 31px; height: 31px; }
+.customer-says { position: absolute; right: 3%; bottom: 52%; max-width: 39%; padding: 8px 13px; border-radius: 17px; color: #382713; background: #fffef1; font-weight: 800; font-size: clamp(.82rem, 1.45vw, 1.12rem); text-align: center; line-height: 1.2; box-shadow: 0 3px 0 #603d244d; }
+.customer-says:after { content: ''; position: absolute; bottom: -7px; left: 30%; border: 8px solid transparent; border-left-color: #fffef1; transform: rotate(12deg); }
+.week-stock { background: #12675e; color: white; padding: 9px 14px; justify-content: space-around; border-bottom: 4px solid #104d43; }
+.week-stock span { gap: 5px; font-size: .88rem; }
+.week-stock small { font-size: .84rem; color: #f1f8d7; }
+.week-stock b { font-weight: 900; }
+.week-stock .goods { width: 31px; height: 31px; }
+.week-goal { justify-content: center; padding: 13px 18px; font-size: .89rem; flex: 1; color: #6a401b; }
+.week-goal div { flex: 1; max-width: 420px; }
+.week-goal progress { appearance: none; display: block; width: 100%; height: 11px; border-radius: 16px; background: #e4c785; margin-top: 5px; border: none; }
+.week-goal progress::-webkit-progress-bar { background: #e4c785; border-radius: 16px; }
+.week-goal progress::-webkit-progress-value { background: linear-gradient(#fba328, #ec7922); border-radius: 16px; }
+.week-goal progress::-moz-progress-bar { background: #ee9224; border-radius: 16px; }
+.week-panel { min-width: 0; padding: clamp(17px, 3vw, 32px); align-self: center; }
+.week-panel > * + * { margin-top: 13px; }
+.week-panel h1 { font-size: clamp(1.45rem, 2.5vw, 2.15rem); letter-spacing: -.045em; color: #133f40; font-weight: 900; }
+.week-panel h1:focus { outline: none; }
+.week-tip { font-size: 1rem; line-height: 1.45; }
+.week-go, .week-alt { width: 100%; justify-content: center; min-height: 56px; padding: 7px 13px; color: #502800; border-radius: 18px; background: linear-gradient(#ffdf64,#ffb320); border: 2px solid #c57d16; box-shadow: 0 4px #a66319, inset 0 2px #fff3b7; font-weight: 900; font-size: 1.09rem; }
+.week-go:active { box-shadow: 0 1px #a66319; transform: translateY(3px); }
+.week-go:hover { filter: brightness(1.04); }
+.week-alt { background: #e0f3e8; color: #115046; border: 1px solid #adcec3; box-shadow: 0 3px #8ab3a4; min-height: 47px; font-size: .98rem; }
+.week-panel .week-line { display: grid; grid-template-columns: 39px minmax(0,1fr) 44px 28px 44px; align-items: center; gap: 5px; }
+.week-line output { text-align: center; font-weight: 900; font-size: 1.18rem; }
+.week-line small, .week-option small, .market-price small { display: block; font-size: .8rem; font-weight: 500; line-height: 1.26; color: #46605a; }
+.week-step { background: #e0f0e2; color: #10584e; border-radius: 14px; border: 1px solid #a8cdbb; border-bottom-width: 3px; font-size: 1.35rem; }
+.week-prices { display: grid; grid-template-columns: .85fr repeat(3, 1fr); align-items: center; gap: 5px; }
+.week-prices > span { font-size: .94rem; font-weight: 750; }
+.market-price { border: 1px solid #b1c7bb; border-bottom-width: 3px; background: #f0f3e9; border-radius: 13px; padding: 6px 1px; align-self: stretch; }
+.market-price b { font-size: 1.25rem; }
+.market-price[aria-pressed=true], .week-option[aria-pressed=true] { color: white; background: #006e60; border-color: #054b44; }
+.market-price[aria-pressed=true] small, .week-option[aria-pressed=true] small { color: #ffffff; }
+.week-option { display: grid; width: 100%; text-align: left; grid-template-columns: 42px minmax(0,1fr) 24px; gap: 7px; align-items: center; border-radius: 15px; padding: 10px; border: 1px solid #d5cca2; border-bottom-width: 3px; background: #fff3d4; }
+.week-option > i:last-child { font-style: normal; font-size: 1.25rem; }
+.plan-title { justify-content: space-between; }
+.plan-title button { text-decoration: underline; }
+.spend { text-align: center; color: #674016; font-size: .89rem; font-weight: 740; }
+.week-news { font-size: .87rem; font-weight: 750; color: #16614e; }
+.day-stats { display: grid; grid-template-columns: repeat(3, 1fr); background: #f6eccf; border-radius: 13px; padding: 10px 0; text-align: center; }
+.day-stats b { display: block; font-size: 1.44rem; }
+.day-stats div + div { border-left: 1px solid #d6c391; }
+.day-stats small { color: #5e503c; }
+.week-ledger td { text-align: right; font-variant-numeric: tabular-nums; }
+.week-ledger tr:last-child { background: #e0f3e6; }
+.week-ledger h3, .week-ledger p { margin: 10px 0; font-size: .91rem; }
+.market-menu { display: grid; gap: 6px; }
+.market-menu button { text-align: left; background: #e3f2ea; }
+.market-menu a { padding: 12px; }
+@media (min-width: 870px) {
+  #game.market-mode { padding-top: clamp(8px, 4vh, 60px); }
+  .week-world { grid-template-columns: 56% 44%; }
+  .week-stage { align-self: stretch; }
+  .streetscape { margin: auto 0 0; }
+  .week-goal { max-height: 104px; margin-bottom: auto; }
+}
+@media (max-width: 869px) {
+  #game.market-mode { max-width: 540px; padding: 0 8px 10px; }
+  .week-world { border-radius: 20px; }
+  .market-mode > header, .market-mode > footer { min-height: 48px; padding: 2px; }
+  .market-mode header .goods { width: 31px; height: 31px; }
+  .market-mode footer { gap: 0; justify-content: space-around; }
+  .market-mode footer button { font-size: .8rem; padding: 5px; }
+  .market-mode .week-panel { padding: 14px 15px 19px; }
+  .week-panel > * + * { margin-top: 9px; }
+  .week-goal { padding: 6px 15px; font-size: .8rem; }
+  .week-stock { padding: 6px 4px; gap: 3px; }
+  .week-stock .goods { width: 24px; height: 24px; }
+  .week-stock small, .week-stock span { font-size: .78rem; }
+  .week-panel .week-tip { font-size: .92rem; }
+  .week-option { padding: 7px; }
+  .week-goal .goods { width: 30px; height: 30px; }
+  .customer-says { padding: 6px 8px; }
+}
+@media (max-width: 374px) {
+  #game.market-mode { padding: 0 4px; }
+  .market-mode .market-logo { font-size: 1.06rem; gap: 3px; }
+  .market-mode header .week-plain { padding: 3px 4px; font-size: .79rem; }
+  .market-mode .week-panel { padding: 12px 10px 16px; }
+  .week-panel .week-line { grid-template-columns: 28px minmax(0,1fr) 44px 22px 44px; gap: 3px; }
+  .week-line .goods { width: 28px; height: 28px; }
+  .week-stock span { gap: 2px; }
+  .week-stock small { font-size: .7rem; }
+  .week-goal { padding: 6px 10px; }
+  .week-prices { grid-template-columns: .75fr repeat(3, 1fr); }
+  .market-price small { font-size: .7rem; }
+}
+.scene { background: #d3ebe1; display: grid; align-items: center; }
+.scene canvas { display: block; width: 100%; aspect-ratio: 8/5; }
+.scene .speech { right: 3%; bottom: 52%; max-width: 39%; }
+.scene .cargo { bottom: 17%; right: 5%; }
+@media (min-width: 700px) {
+  .scene { align-self: start; position: sticky; top: 0; min-height: 390px; }
+  .layout { overflow: clip; }
+}
+@media (max-width: 699px) {
+  .scene { height: auto; }
+}

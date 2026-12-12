@@ -4,14 +4,14 @@ import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
 import { replay, ticket } from '../../app/bell-run/model.js';
-const routes = new Set(['index.html','model.js','style.css','game.js','words.js','sw.js','ride.webp','rider.webp','tray.webp','payday.webp','quiet.webp','stall.webp']);
+const routes = new Set(['market-model.js','market-scene.js','market.js','market-words.js','square.webp','cart.webp','cook.webp','customers.webp','goods.webp','index.html','model.js','style.css','game.js','words.js','sw.js','ride.webp','rider.webp','tray.webp','payday.webp','stall.webp']);
 const requests = [];
 let interruptDownload = true;
 const server = createServer(async (req, res) => {
   requests.push(req.url);
   const name = req.url === '/trial/' ? 'index.html' : req.url.slice('/trial/'.length);
   if (!req.url.startsWith('/trial/') || !routes.has(name)) { res.writeHead(404).end(); return; }
-  if (name === 'quiet.webp' && interruptDownload) { res.writeHead(503).end(); return; }
+  if (name === 'payday.webp' && interruptDownload) { res.writeHead(503).end(); return; }
   const bytes = await readFile(new URL('../../app/bell-run/' + name, import.meta.url));
   const types = { js:'text/javascript', css:'text/css', html:'text/html', webp:'image/webp' };
   res.writeHead(200, { 'Content-Type': types[name.split('.').at(-1)], 'Cache-Control':'no-store' }).end(bytes);
@@ -36,7 +36,10 @@ try {
   await ctx.setOffline(true);
   await p.reload(); await p.locator('h1').waitFor();
   assert.equal(await p.locator('.stop.fill').count(),3);
-  assert.equal(await p.locator('.scene img').first().evaluate(i=>i.complete&&i.naturalWidth>0),true);
+  await p.waitForFunction(() => {
+    const canvas = document.querySelector('.scene canvas');
+    return canvas.getContext('2d').getImageData(10, 10, 1, 1).data[3] === 255;
+  });
   await p.locator('[data-pick="3"]').click(); await p.locator('[data-action="trade"]').click();
   await p.close(); p=await ctx.newPage(); p.on('pageerror',e=>errors.push(e.message));
   await p.goto(origin+'/trial/');

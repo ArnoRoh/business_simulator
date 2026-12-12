@@ -59,8 +59,10 @@ jobs:
       - name: Verify before publishing
         run: |
           node scripts/bell-run/check-model.mjs
+          node scripts/bell-run/check-market.mjs
           node scripts/bell-run/check-hosted.mjs
           node scripts/bell-run/build.mjs
+          node scripts/bell-run/check-market-browser.mjs app/bell-run/bell-run.html "$RUNNER_TEMP/market-screens"
           node scripts/bell-run/check-browser.mjs app/bell-run/bell-run.html "$RUNNER_TEMP/bell-run-screens"
           node scripts/test-season.mjs
           node scripts/test-season-browser.mjs

@@ -30,7 +30,7 @@ const captureFile = async (p, name) => {
 };
 try {
   const p = await phone();
-  await p.goto(url);
+  await p.goto(url + '#ride');
   await p.locator('h1').waitFor();
   await shot(p, '01-open-en');
   await press(p, 'lang'); await shot(p, '02-open-sw');
@@ -87,7 +87,7 @@ try {
   assert.equal(await racer.locator('[data-action="rewind"]').count(), 0);
   await shot(racer, '10-recovered');
   const cup = await phone();
-  await cup.goto(url);
+  await cup.goto(url + '#ride');
   await press(cup, 'cup');
   await shot(cup, '11-heat');
   await press(cup, 'choose-C');
