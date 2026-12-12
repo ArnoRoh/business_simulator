@@ -837,7 +837,13 @@ async function init() {
   if (!response.ok) throw new Error('content');
   content = await response.json();
   loadStrings(content.ui); setCurrency(content.currency);
-  try { setLanguage(localStorage.getItem(LANG) || localStorage.getItem('asha-language') || 'en'); } catch { setLanguage('en'); }
+  const preferred = /^#lang=(en|sw)$/.exec(location.hash)?.[1];
+  try { setLanguage(preferred || localStorage.getItem(LANG) || localStorage.getItem('asha-language') || 'en'); }
+  catch { setLanguage(preferred || 'en'); }
+  if (preferred) {
+    try { localStorage.setItem(LANG, preferred); } catch { /* Use the link language for this visit. */ }
+    history.replaceState(null, '', location.pathname + location.search);
+  }
   $('lang').onclick = () => {
     setLanguage(getLanguage() === 'en' ? 'sw' : 'en');
     try { localStorage.setItem(LANG, getLanguage()); } catch { /* language still works without storage */ }

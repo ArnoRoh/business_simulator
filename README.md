@@ -7,10 +7,13 @@ East Africa.
 
 Run a mandazi stall for six mornings. Take the whole route or pass the last three mornings to a friend. Available in English and Kiswahili.
 
-It does two things at once: it **teaches** business skills through consequence rather
-than instruction, and it **observes** what a learner actually does — producing a
-behavioural record intended as a cheap first stage of an execution test for grant
-programmes and training providers.
+In the School Cup trial, spend a simulated grant on a bigger pot or keep the cash
+for tomorrow’s ingredients. Challenge a friend to make the same decision. Compare
+how the choice works when the stall has more cash.
+
+Bell Run is practice. Its scores and invitations have no bearing on grants. The
+separate solo season keeps a private record of simulated decisions for the player
+to review. Programme intake for that record still needs approval.
 
 > **Status:** The source now opens one continuous business season in English and
 > Kiswahili. You run a mandazi stall with stock, repeat customers, debts, household

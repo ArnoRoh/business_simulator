@@ -153,3 +153,34 @@ dialog details p { margin-top: 6px; }
   .brief { font-size: .79rem; }
 }
 .key-move { padding: 9px 12px; border: 1px solid #a7d6c3; border-left: 4px solid var(--sea); background: #e4f4eb; border-radius: 3px 10px 10px 3px; font-size: .9rem; font-weight: 700; }
+.cup-link { width: 100%; padding: 9px 14px; border-radius: 12px; color: #fff9e6; background: var(--sea); border-bottom: 3px solid #124940; }
+.cup-link:before { content: '★'; color: var(--gold); margin-right: 7px; }
+.cup-banner { position: relative; height: clamp(72px, 16vh, 132px); border-radius: 12px; overflow: hidden; }
+.cup-banner img { width: 100%; height: 100%; object-fit: cover; object-position: center 52%; }
+.cup-banner strong { position: absolute; bottom: 8px; left: 8px; background: var(--gold); color: #362715; border-radius: 8px; padding: 4px 10px; transform: rotate(-3deg); }
+.grant-choice { display: grid; text-align: left; background: #ffefbf; border: 1px solid #c38823; border-bottom-width: 3px; border-radius: 12px; padding: 9px 12px; gap: 2px; }
+.grant-choice small { font-weight: 500; }
+.grant-choice b:after { content: ' →'; }
+.grant-choice:active, .grant-choice:hover { background: var(--gold); }
+.cup-summary { display: grid; gap: 7px; font-size: .9rem; }
+.cup-summary .order b { font-size: 1.15rem; }
+.cup-summary .order small { min-height: 2.7em; }
+dialog a.primary { text-decoration: none; font-weight: bold; }
+.champion { position: absolute; z-index: 1; bottom: 24%; left: 50%; transform: translateX(-50%) rotate(-3deg); background: var(--gold); border: 2px solid #fff3bd; border-radius: 6px; padding: 5px 13px; white-space: nowrap; color: #482d11; font-size: clamp(1rem, 3vw, 1.4rem); font-weight: 900; box-shadow: 0 3px #8f4e1b; animation: win-stamp .45s ease-out; }
+.champion b { color: #90451a; }
+@keyframes win-stamp {
+  from { transform: translateX(-50%) rotate(-14deg) scale(1.7); opacity: 0; }
+  75% { transform: translateX(-50%) rotate(-2deg) scale(.93); }
+}
+@media (max-width: 420px) {
+  dialog[data-round] { padding: 12px 14px; font-size: .9rem; }
+  dialog[data-round] > * + * { margin-top: 7px; }
+  dialog[data-round] .cup-banner { height: 74px; }
+  dialog[data-round] h2 { font-size: 1.25rem; }
+  dialog[data-round] .order { padding: 6px 8px; }
+  dialog[data-round] .grant-choice { padding: 7px 10px; }
+  dialog[data-round] .grant-choice small { font-size: .8rem; }
+}
+.books td { text-align: right; font-variant-numeric: tabular-nums; }
+.books .total { background: #e4f4eb; }
+.books p { padding: 8px 0; }

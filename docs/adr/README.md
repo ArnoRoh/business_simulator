@@ -45,3 +45,4 @@ believed something is how we avoid drifting back into it by accident.
 | [0010](./0010-progress-reports-and-assessment-integrity.md) | Progress reports and assessment integrity | Requirements recorded; implementation defaults in ADR-0011 |
 | [0011](./0011-portal-implementation.md) | Implement the application and reporting portal | Accepted for local implementation |
 | [0017](./0017-optional-market-challenge.md) | Test an optional school delivery relay | Public pilot |
+| [0018](./0018-school-cup-practice.md) | Test a grant decision in the School Cup | Proposed |

@@ -1,4 +1,4 @@
-import { DAYS, COST, CAPACITY, ROUTES, offer, dispatch, replay, HOME, homeCoins, reachable, ticket, readTicket, keyMove } from './model.js';
+import { DAYS, COST, CUP, GRANT, closingBooks, turningPoint, ROUTES, offer, dispatch, replay, HOME, homeCoins, reachable, ticket, readTicket, keyMove } from './model.js';
 import { words } from './words.js';
 
 const art = { stall: './stall.webp', ride: './ride.webp', tray: './tray.webp', rider: './rider.webp', quiet: './quiet.webp', payday: './payday.webp' };
@@ -54,6 +54,7 @@ try { info = scopeInfo(id); } catch { id = 'A'; info = scopeInfo(id); }
 let state;
 let saved;
 let prior;
+let rewindRun = null;
 let selected;
 let message = '';
 let offlineStatus = '';
@@ -72,11 +73,21 @@ function board() {
 }
 function load() {
   info = scopeInfo(id);
+  rewindRun = null;
   saved = get('run:' + id) || '';
   try {
     const record = JSON.parse(saved);
     if (!record.moves.startsWith(info.start)) throw new Error('prefix');
+    const round = ROUTES[info.route].round;
+    if (round && info.other && !info.start && Object.hasOwn(ROUTES, record.route) && ROUTES[record.route].round === round) {
+      info.route = record.route;
+    }
     state = replay(info.route, record.moves);
+    if (record.original?.length === DAYS && record.original.startsWith(info.start)) {
+      const original = replay(info.route, record.original);
+      const { before } = turningPoint(original, info.start.length);
+      if (before && state.moves.startsWith(before.moves)) rewindRun = { original, index: before.moves.length };
+    }
     prior = record.prior?.length === DAYS && record.prior.startsWith(info.start) ? replay(info.route, record.prior) : null;
   } catch {
     state = replay(info.route, info.start);
@@ -85,7 +96,7 @@ function load() {
   selected = defaultLoad();
 }
 function save() {
-  saved = JSON.stringify({ moves: state.moves, prior: prior?.moves || '' });
+  saved = JSON.stringify({ route: info.route, moves: state.moves, original: rewindRun?.original.moves, prior: prior?.moves || '' });
   put('run:' + id, saved);
   if (state.moves.length === DAYS && homeCoins(state) === HOME) {
     const results = [...board().filter(r => r.moves !== state.moves), state]
@@ -98,6 +109,7 @@ function freshView() {
   load(); message = 'otherTab'; render(); return false;
 }
 function activate(newId, newAttempt = false) {
+  if (location.hash && location.hash !== '#' + newId) history.replaceState(null, '', location.href.split('#')[0]);
   id = newId; put('active', id);
   if (Object.hasOwn(ROUTES, id)) put('solo', id);
   load();
@@ -105,6 +117,7 @@ function activate(newId, newAttempt = false) {
   closeSheet(); render();
 }
 function restart() {
+  rewindRun = null;
   prior = board()[0] || null;
   state = replay(info.route, info.start); save(); selected = defaultLoad();
 }
@@ -122,6 +135,9 @@ function scene() {
   const last = state.days.at(-1);
   const sceneArt = end ? (state.delivered ? art.ride : art.stall) :
     !offer(state).capacity ? art.quiet : last?.paidNext ? art.payday : art.stall;
+  const round = ROUTES[info.route].round;
+  const won = end && round && !info.start && homeCoins(state) === HOME &&
+    state.delivered === Math.max(...['float', 'pot'].map(choice => reachable(replay(CUP[round][choice], ''))));
   const canPass = state.moves.length === 3 && !info.start && !info.other;
   const sceneAction = canPass ? button('handoff', t('invite') + ' →', 'pass-flag') :
     '<span class="load-count" aria-label="' + t('packed', { n: state.delivered }) + '"><img src="' + art.tray + '" alt=""> × ' + state.delivered + '</span>';
@@ -129,10 +145,11 @@ function scene() {
     '<div class="scene-top"><span class="pill">' + (end ? t('complete') : t('morning', { n: state.moves.length + 1 })) +
     '</span><span class="pill coin"><i aria-hidden="true"></i>' + t('tin', { n: end ? last.close : state.cash }) + '</span></div>' +
     (!end ? '<span class="speech">' + (last?.paidNext ? t('payday', { n: last.paidNext }) : t('wanted', { n: offer(state).school })) + '</span>' : '') +
+    (won ? '<div class="champion"><b aria-hidden="true">★</b> ' + t(round === 'heat' ? 'heatWin' : 'cupWin') + '</div>' : '') +
     '<div class="cargo" aria-hidden="true"></div><div class="scene-bottom">' + track() + sceneAction + '</div></section>';
 }
-function schedule() {
-  const route = ROUTES[info.route];
+function schedule(routeId = info.route) {
+  const route = ROUTES[routeId];
   return '<details><summary>' + t('schedule') + '</summary><p class="note">' + t('everyone') +
     '</p><table><thead><tr><th>' + t('day') + '</th><th>' + t('school') + '</th><th>' + t('stall') +
     '</th></tr></thead><tbody>' + route.school.map((s, i) => '<tr><td>' + (i === 3 ? t('paying', { n: i + 1 }) : i + 1) + '</td><td>' + s +
@@ -148,7 +165,7 @@ function preview() {
   if (r) {
     if (state.moves.length === DAYS - 1) outcome = t('lastPay', { cash: r.close, due: r.owed });
     else if (r.paidNext) outcome = t('nextPay', { cash: next, close: r.close, due: r.paidNext });
-    else outcome = t('nextTin', { cash: next, n: Math.min(CAPACITY, Math.floor(next / COST)) });
+    else outcome = t('nextTin', { cash: next, n: Math.min(ROUTES[info.route].limit, Math.floor(next / COST)) });
   }
   return '<div class="allocation"><div class="order school"><b>' + (r ? t('bikePlan', { n: r.bike }) : t('school')) +
     '</b><small>' + (r ? t('due', { n: r.invoice, d }) : t('shortDue', { d })) + '</small></div>' +
@@ -177,7 +194,7 @@ function live() {
     button('trade', t(day < 3 ? 'skipCold' : 'finishNow'), 'primary') + schedule();
   return '<div class="row brief"><span class="eyebrow">' + t('route' + info.route) + '</span><small>' +
     t('buyerCount', { n: stall }) + '</small></div><h1>' + t('firstPrompt') + '</h1>' +
-    '<p class="goal">' + target + '</p>' +
+    (rewindHint() || '<p class="goal">' + target + '</p>') +
     '<div class="picker" role="group" aria-label="' + t('load') + '">' +
     Array.from({ length: max + 1 }, (_, n) => '<button class="pick" data-pick="' + n +
       '" aria-pressed="' + (selected === n) + '" aria-label="' + t('bikePlan', { n }) + '">' +
@@ -185,7 +202,7 @@ function live() {
       '" alt="">').join('') + '</span><b>' + n + '</b></button>').join('') + '</div>' +
     '<div class="forecast" aria-live="polite">' + preview() + '</div>' +
     '<button class="primary" data-action="trade"' + (selected === null ? ' disabled' : '') + '>' + dispatchLabel() + '</button>' +
-    context + schedule();
+    context + (!day && !info.other && !ROUTES[info.route].round ? button('cup', t('cupPlay'), 'cup-link') : '') + schedule();
 }
 function comparison(other, friend) {
   const d = [...state.moves].findIndex((c, i) => c !== other.moves[i]);
@@ -217,34 +234,105 @@ function standings() {
       return '<tr><td>' + place + '</td><td>' + r.delivered + '</td><td>' + [...r.moves].join(' · ') + '</td></tr>';
     }).join('') + '</table></details>';
 }
+function savedMorning(key) {
+  try {
+    const record = JSON.parse(get('run:' + key));
+    const moves = replay(record.route, record.moves).moves;
+    return moves.length > 0 && moves.length < DAYS ? moves.length + 1 : 0;
+  } catch { return 0; }
+}
+function cupBrief(round, rival = null) {
+  const brief = CUP[round];
+  const resume = rival && savedMorning(incoming);
+  const options = resume ? button('accept', t('resumeCup', { d: resume }), 'primary') : ['float', 'pot'].map(choice => {
+    const route = brief[choice];
+    const { cash, limit } = ROUTES[route];
+    const day = !rival && savedMorning(route);
+    const content = '<b>' + (day ? t('resumeCup', { d: day }) + ' · ' : '') + t(choice) + '</b><small>' + t('grantTerms', { cash, n: limit }) + '</small>';
+    return button('choose-' + route, content, 'grant-choice');
+  }).join('');
+  modal(t('grantTitle'), '<div class="cup-banner"><img src="' + (round === 'heat' ? art.stall : art.ride) + '" alt=""><strong>' + t(round) + '</strong></div>' +
+    '<p>' + (rival ? t('blind', { n: rival.delivered }) + ' ' : '') + t(round === 'heat' ? 'grantStory' : 'finalStory') + '</p>' +
+    '<div class="allocation"><div class="order"><small>' + t('beforeGrant') + '</small><b>' + t('tin', { n: brief.cash }) +
+    '</b></div><div class="order school"><small>' + t('grant') + '</small><b>+ ' + t('tin', { n: GRANT }) + '</b></div></div>' +
+    '<div class="actions">' + options + '</div><p class="note">' + t('grantGoal') + '</p>' +
+    schedule(brief.float) + '<p class="note">' + t('practice') + '</p>', true);
+  sheet.dataset.round = round;
+}
+function cupResult(route) {
+  const brief = CUP[route.round];
+  const options = ['float', 'pot'].map(choice => {
+    const best = reachable(replay(brief[choice], ''));
+    return '<div class="order' + (route.choice === choice ? ' school' : '') + '"><small>' + t(choice) +
+      '</small><b>' + t('finished', { n: best }) + '</b></div>';
+  }).join('');
+  return '<section class="cup-summary"><b>' + t('cupScore') + '</b><div class="allocation">' + options +
+    '</div><p>' + t(route.round === 'heat' ? 'cashLesson' : 'potLesson') + '</p></section>';
+}
+function seasonInvite() {
+  const href = document.querySelector('#embedded-game') ? 'https://arnoroh.github.io/business_simulator/' : '../';
+  modal(t('nextSeason'), '<div class="ticket-art"><img src="' + art.ride + '" alt=""></div><p>' +
+    t('seasonIntro') + '</p><p class="note">' + t('separate') + '</p>' +
+    '<a class="primary" rel="noreferrer" href="' + href + '#lang=' + lang + '">' + t('openSeason') +
+    '</a><p class="note">' + t('onlineSeason') + '</p><h3>' + t('programme') +
+    '</h3><p>' + t('programmeInfo') + '</p><p class="notice">' + t('practice') + '</p>');
+}
+function rewindHint() {
+  if (!rewindRun || state.moves.length !== rewindRun.index) return '';
+  const day = rewindRun.original.days[rewindRun.index];
+  const outcome = rewindRun.index === DAYS - 1 ? t('thenHome', { n: homeCoins(rewindRun.original) }) :
+    t('thenCook', { n: offer(dispatch(state, day.bike)).capacity });
+  return '<p class="notice"><b>' + t('secondTry') + '</b> · ' + t('previous', { n: day.bike }) + ' ' + outcome + '</p>';
+}
+function redoResult() {
+  const line = run => t('finished', { n: run.delivered }) + ' · ' + t('envelope', { n: homeCoins(run) });
+  return '<div class="notice"><b>' + t('change') + '</b><p>' + line(rewindRun.original) + '</p><p>→ ' + line(state) + '</p></div>';
+}
+function cashReceipt() {
+  const book = closingBooks(state);
+  const rows = ['sales', 'cost', 'rent', 'profit', 'openingCash', 'grant', 'owed', 'close']
+    .filter(key => !['rent', 'grant'].includes(key) || book[key])
+    .map(key => {
+      const minus = ['cost', 'rent', 'owed'].includes(key) && book[key] ? '−' : '';
+      const row = key === 'profit' || key === 'close' ? '<tr class="total">' : '<tr>';
+      return row + '<th scope="row">' + t(key) + '</th><td>' + minus + book[key] + '</td></tr>';
+    });
+  return '<details class="books"><summary>' + t('books') + '</summary><table>' + rows.join('') +
+    '</table><p class="note">' + t(book.grant ? 'booksNote' : 'cashNote') + '</p></details>';
+}
 function result() {
   const last = state.days.at(-1);
   const other = info.other || prior;
-  let at = replay(info.route, info.start);
-  const par = reachable(at);
-  let miss = 0;
-  for (const move of state.moves.slice(info.start.length)) {
-    at = dispatch(at, Number(move));
-    if (reachable(at) < par) { miss = at.moves.length; break; }
-  }
-  const key = info.start ? keyLine(state, 'mine') : '';
+  const route = ROUTES[info.route];
+  const { target: par, before } = turningPoint(state, info.start.length);
+  const retry = before && !rewindRun;
+  const key = info.start || !before ? keyLine(state, 'mine') : '';
   const home = homeCoins(state);
   const met = home === HOME;
-  const replayAction = button('again', t('replay'), met || info.start ? 'secondary' : 'primary');
-  const inviteAction = info.start || met ? button('out', t(info.start ? 'sendback' : 'race'), 'primary') :
-    button('rescue', t('handRescue'));
-  const actions = '<div class="actions">' + (met || info.start ? inviteAction + replayAction : replayAction + inviteAction) + '</div>';
-  return '<p class="eyebrow">' + t('route' + info.route) + ' · ' + t(info.start ? 'joint' : 'solo') +
+  const replayAction = button('again', t('replay'), 'link');
+  const inviteAction = info.start || met ? button('out', t(info.start ? 'sendback' : route.round ? 'cupChallenge' : 'race'),
+    retry && !info.start ? 'secondary' : 'primary') : button('rescue', t('handRescue'));
+  const rewind = retry ? button('rewind', t('rewind', { d: before.moves.length + 1 }), info.start ? 'secondary' : 'primary') : '';
+  const actions = '<div class="actions">' + (info.start ? inviteAction + rewind : rewind + inviteAction) + '</div>';
+  const advance = route.round === 'heat' ? button('final', t('cupNext'), 'cup-link') :
+    route.round === 'final' ? button('season', t('nextSeason'), 'cup-link') : button('cup', t('cupPlay'), 'cup-link');
+  const more = (route.round ? button('other-fix', t('otherFix'), 'link') : '') +
+    (route.round !== 'final' ? button('season', t('nextSeason')) : '') + replayAction;
+  return '<p class="eyebrow">' + t('route' + info.route) + (route.round && !info.start ? '' : ' · ' + t(info.start ? 'joint' : 'solo')) +
     '</p><h1 class="score">' + t(met ? 'finished' : 'shortTitle', { n: met ? state.delivered : HOME - home }) +
     '</h1><p>' + (met ? t('result') : t('limitGoal', { n: state.delivered, h: home })) + '</p>' +
     (met ? '<p class="envelope">' + t('homeWin') + '</p>' : '') +
-    (key ? '<p class="key-move">' + key + '</p>' : '') +
-    // A relay result exists to be sent back: keep that action next to the key move.
-    (info.start ? actions + legs(state) : '') +
-    '<p class="notice"><b>' + t('routePar', { n: par }) + '</b><br>' +
-    (miss ? t('retryDay', { d: miss }) : t('perfect')) + '</p>' +
+    (rewindRun ? redoResult() : '') +
+    (info.other && route.round && !info.start ? '<p class="verdict">' + t('cupRival', { choice: t(ROUTES[info.other.route].choice) }) + '</p>' : '') +
     (other ? comparison(other, Boolean(info.other)) : '') +
-    (info.start ? '' : actions) +
+    (info.start && key ? '<p class="key-move">' + key + '</p>' : '') +
+    actions + advance + (info.start ? legs(state) : '') +
+    (!info.start && route.round ? cupResult(route) : '') +
+    cashReceipt() +
+    (!info.start && key ? '<details><summary>' + t('keyTitle') + '</summary><p class="key-move">' + key + '</p></details>' : '') +
+    (before || !route.round || info.start ? '<p class="notice"><b>' + t('routePar', { n: par }) + '</b><br>' +
+      (before ? t('retryDay', { d: before.moves.length + 1 }) : t('perfect')) + '</p>' : '') +
+    '<div class="actions">' + more + '</div>' +
     '<div class="allocation"><div class="order"><small>' + t('closeTin') + '</small><b>' +
     t('tin', { n: last.close - home }) + '</b></div><div class="order"><small>' + t('arrival') + '</small><b>' +
     t('tin', { n: last.owed }) + '</b></div></div>' + standings() +
@@ -265,10 +353,12 @@ function render() {
 }
 function closeSheet() { if (sheet.open) sheet.close(); }
 function modal(title, content, receiver = false) {
+  delete sheet.dataset.round;
   sheet.innerHTML = (receiver ? '<div class="sheet-lang">' + button('invite-lang', t('language'), 'link') + '</div>' : '') +
     '<div class="sheet-head"><h2 id="sheet-title">' + title +
     '</h2><button class="close" data-action="close" aria-label="' + t('back') + '">×</button></div>' + content;
   if (!sheet.open) sheet.showModal();
+  sheet.scrollTop = 0;
 }
 function enterTicket(error = false) {
   modal(t('ticketEntry'), '<form id="ticket-form"><label for="code">' + t('paste') +
@@ -280,6 +370,11 @@ function inspect(value) {
   try { parsed = readTicket(value); } catch { enterTicket(true); return; }
   incoming = value;
   const s = parsed.state, relay = parsed.kind === 'relay', returned = parsed.kind === 'return';
+  const round = ROUTES[s.route].round;
+  if (round && parsed.kind === 'race') {
+    cupBrief(round, s);
+    return;
+  }
   const base = replay(s.route, s.moves.slice(0, 3));
   const line = relay ? t('relayTarget', { n: s.delivered, more: relayGoal(s) }) : returned ?
     t('returnLine', { first: base.delivered, last: s.delivered - base.delivered, n: s.delivered }) :
@@ -316,6 +411,7 @@ function keyLine(s, voice) {
 }
 function sharedText() {
   const { state: s, kind } = readTicket(outgoing);
+  if (kind === 'race' && ROUTES[s.route].round) return t('grantRace', { n: s.delivered });
   const line = t(kind === 'relay' ? 'legInvite' : kind === 'race' ? 'raceInvite' : 'teamShort',
     { n: kind === 'relay' ? relayGoal(s) : s.delivered, h: homeCoins(s) });
   const key = kind === 'return' ? keyLine(s, 'text') : '';
@@ -349,13 +445,14 @@ async function postcard(code) {
   }
   ctx.fillStyle = '#124940'; ctx.fillRect(32, 30, 365, 54);
   label(t('title'), 55, 67, 33, '#fff8d9', 850, 320);
-  label(t('route' + run.route), 40, 416, 40, 'white', 900);
+  const challenge = kind === 'race' && ROUTES[run.route].round;
+  label(t(challenge || 'route' + run.route), 40, 416, 40, 'white', 900);
   label(t(isRelay ? 'atPayday' : kind === 'return' ? 'teamPhoto' : 'finishHeading').toUpperCase(), 42, 495, 25, '#167667');
   label(isRelay ? t('addGoal', { n: relayGoal(run) }) : t('finished', { n: run.delivered }),
     38, 577, isRelay ? 62 : 83, '#133b48', 900);
   const line = isRelay ? t('sharedTin', { n: run.cash }) + ' · ' + t('packed', { n: run.delivered }) :
     kind === 'return' ? t('legOne') + ' ' + base.delivered + '  +  ' + t('legTwo') + ' ' + (run.delivered - base.delivered) :
-    t('result');
+    challenge ? t('grantTitle') : t('result');
   label(line, 42, 631, 30, '#294956');
   label(isRelay ? t('homeBrief') : t('envelope', { n: homeCoins(run) }), 42, 687, 32, '#705010');
   ctx.strokeStyle = '#96ae9a'; ctx.setLineDash([12,9]); ctx.beginPath(); ctx.moveTo(20,722); ctx.lineTo(780,722); ctx.stroke();
@@ -409,12 +506,50 @@ async function handle(action) {
     root.querySelector('[data-action="sound"]').focus({ preventScroll: true });
   }
   else if (action === 'invite-lang') {
-    lang = lang === 'en' ? 'sw' : 'en'; put('lang', lang); render(); inspect(incoming);
+    lang = lang === 'en' ? 'sw' : 'en'; put('lang', lang); render();
+    if (sheet.dataset.round && !incoming) cupBrief(sheet.dataset.round);
+    else inspect(incoming);
+  }
+  else if (action === 'cup' || action === 'final') {
+    incoming = '';
+    cupBrief(action === 'cup' ? 'heat' : 'final');
+  }
+  else if (action.startsWith('choose-')) {
+    const route = action.slice(-1);
+    if (incoming) {
+      id = incoming;
+      put('active', id);
+      load();
+      if (!state.moves.length || state.moves.length === DAYS) {
+        info.route = route;
+        restart();
+      }
+      closeSheet();
+      render();
+    } else activate(route, true);
+    root.querySelector('.scene').scrollIntoView();
+  }
+  else if (action === 'other-fix') {
+    const route = ROUTES[info.route];
+    activate(CUP[route.round][route.choice === 'float' ? 'pot' : 'float'], true);
+    root.querySelector('.scene').scrollIntoView();
+  }
+  else if (action === 'season') seasonInvite();
+  else if (action === 'rewind' && !rewindRun && freshView()) {
+    const { before } = turningPoint(state, info.start.length);
+    if (!before) return;
+    rewindRun = { original: state, index: before.moves.length };
+    state = before;
+    selected = defaultLoad();
+    save();
+    render();
+    root.querySelector('.scene').scrollIntoView();
+    root.querySelector('.pick').focus({ preventScroll: true });
   }
   else if (action === 'how') {
     const download = document.querySelector('#embedded-game') ? '' :
       '<a href="./bell-run.html" download="Bell Run.html">' + t('downloadGame') + '</a>';
-    modal(t('how'), '<ol>' + [1, 2, 3].map(n => '<li>' + t('rules' + n) + '</li>').join('') + '</ol>' + download);
+    modal(t('how'), '<ol>' + [1, 2, 3].map(n => '<li>' + t('rules' + n) + '</li>').join('') + '</ol>' + (ROUTES[info.route].round ? '<p>' + t('cupRules') + '</p>' : '') + download);
   }
   else if (action === 'trade' && state.moves.length < DAYS && selected !== null && freshView()) {
     const waiting = !offer(state).capacity;
@@ -432,6 +567,7 @@ async function handle(action) {
   }
   else if (action === 'again' && freshView()) {
     restart(); render();
+    root.querySelector('.scene').scrollIntoView();
   }
   else if (action === 'next') activate(info.route === 'A' ? 'B' : 'A', true);
   else if (action === 'home') activate(get('solo') === 'B' ? 'B' : 'A');
@@ -471,11 +607,18 @@ document.addEventListener('click', event => {
 document.addEventListener('submit', event => {
   if (event.target.id !== 'ticket-form') return;
   event.preventDefault();
-  const matches = sheet.querySelector('#code').value.toUpperCase().match(/\bBR3-[AB]-[HRT]-[0-9A-Z]{4}\b/g) || [];
+  const matches = sheet.querySelector('#code').value.toUpperCase().match(/\bBR[34]-[A-F]-[HRT]-[0-9A-Z]{4}\b/g) || [];
   const codes = [...new Set(matches)];
   if (codes.length === 1) inspect(codes[0]); else enterTicket(true);
 });
-window.addEventListener('hashchange', () => { if (location.hash) inspect(location.hash.slice(1)); });
+function openLink(value) {
+  if (value === 'cup') {
+    incoming = '';
+    cupBrief('heat');
+    history.replaceState(null, '', location.href.split('#')[0]);
+  } else if (value) inspect(value);
+}
+window.addEventListener('hashchange', () => openLink(location.hash.slice(1)));
 window.addEventListener('storage', event => {
   if (event.key === prefix + 'run:' + id && (get('run:' + id) || '') !== saved) {
     load(); message = 'otherTab'; closeSheet(); render();
@@ -488,7 +631,7 @@ if (!get('lang')) {
 }
 render();
 const entry = location.hash.slice(1) || document.body.dataset.ticket;
-if (entry && entry !== id) inspect(entry);
+if (entry && entry !== id) openLink(entry);
 
 function showOfflineStatus() {
   const box = document.querySelector('#offline-status');

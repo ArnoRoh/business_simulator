@@ -6,9 +6,22 @@ export const STALL_PRICE = 3;
 export const SCHOOL_PRICE = 3;
 export const CAPACITY = 4;
 export const HOME = 4;
+export const GRANT = 4;
+// Same orders, different working capital. Hire lasts for the whole round.
+const cupOrders = { school: [3, 3, 4, 4, 4, 4], stall: [2, 4, 3, 3, 3, 3] };
+export const CUP = {
+  heat: { cash: 5, float: 'C', pot: 'D' },
+  final: { cash: 10, float: 'E', pot: 'F' },
+};
+function cupRoute(round, choice) {
+  const cash = CUP[round].cash + (choice === 'float' ? GRANT : 0);
+  return { ...cupOrders, round, choice, cash, limit: choice === 'pot' ? 4 : 3 };
+}
 export const ROUTES = {
-  A: { cash: 7, school: [2, 1, 4, 4, 3, 3], stall: [1, 1, 4, 2, 3, 3] },
-  B: { cash: 5, school: [3, 4, 4, 4, 1, 3], stall: [1, 3, 4, 3, 4, 1] },
+  A: { cash: 7, limit: CAPACITY, school: [2, 1, 4, 4, 3, 3], stall: [1, 1, 4, 2, 3, 3] },
+  B: { cash: 5, limit: CAPACITY, school: [3, 4, 4, 4, 1, 3], stall: [1, 3, 4, 3, 4, 1] },
+  C: cupRoute('heat', 'float'), D: cupRoute('heat', 'pot'),
+  E: cupRoute('final', 'float'), F: cupRoute('final', 'pot'),
 };
 
 export function opening(route) {
@@ -20,7 +33,7 @@ export function offer(state) {
   const day = state.moves.length;
   if (day >= DAYS) throw new Error('finished');
   const route = ROUTES[state.route];
-  const capacity = Math.min(CAPACITY, Math.floor(state.cash / COST));
+  const capacity = Math.min(route.limit, Math.floor(state.cash / COST));
   return { capacity, school: route.school[day], stall: route.stall[day] };
 }
 
@@ -58,13 +71,14 @@ export function ticket(state, joint = false) {
   if (mode === 'R' && homeCoins(state) < HOME) throw new Error('reserve');
   const value = Number.parseInt(state.moves, 5);
   const payload = [10, 5, 0].map(shift => alphabet[(value >> shift) & 31]).join('');
-  const head = 'BR3-' + state.route + '-' + mode + '-' + payload;
+  const version = ROUTES[state.route].round ? 'BR4-' : 'BR3-';
+  const head = version + state.route + '-' + mode + '-' + payload;
   const check = [...head].reduce((n, c) => (n * 17 + c.charCodeAt(0)) % 31, 0);
   return head + alphabet[check];
 }
 
 export function readTicket(value) {
-  const m = /^BR3-([AB])-([HRT])-([0-9A-HJKMNP-TV-Z]{4})$/.exec(value);
+  const m = /^BR[34]-([A-F])-([HRT])-([0-9A-HJKMNP-TV-Z]{4})$/.exec(value);
   if (!m) throw new Error('ticket');
   const kind = { H: 'relay', R: 'race', T: 'return' }[m[2]];
   const length = kind === 'relay' ? 3 : DAYS;
@@ -78,6 +92,20 @@ export function readTicket(value) {
 
 export function homeCoins(state) {
   return Math.min(HOME, state.days.at(-1)?.close || 0);
+}
+
+// At the last bell, before the school settles and before the household withdrawal.
+export function closingBooks(state) {
+  if (state.moves.length !== DAYS) throw new Error('unfinished');
+  const route = ROUTES[state.route];
+  const openingCash = route.round ? CUP[route.round].cash : route.cash;
+  const grant = route.round ? GRANT : 0;
+  const rent = route.choice === 'pot' ? GRANT : 0;
+  const sales = state.days.reduce((total, day) => total + day.invoice + day.takings, 0);
+  const cost = state.days.reduce((total, day) => total + day.spent, 0);
+  const profit = sales - cost - rent;
+  const { close, owed } = state.days.at(-1);
+  return { openingCash, grant, sales, cost, rent, profit, owed, close };
 }
 
 // The second rider's decisive hold, measured exactly against one alternative:
@@ -111,4 +139,16 @@ export function reachable(state) {
     best = Math.max(best, reachable(dispatch(state, bike)));
   }
   return best;
+}
+
+// The first choice that reduced the best achievable total for this rider.
+export function turningPoint(state, from = 0) {
+  let at = replay(state.route, state.moves.slice(0, from));
+  const target = reachable(at);
+  for (const move of state.moves.slice(from)) {
+    const after = dispatch(at, Number(move));
+    if (reachable(after) < target) return { target, before: at, after };
+    at = after;
+  }
+  return { target };
 }
